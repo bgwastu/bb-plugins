@@ -22,9 +22,6 @@ Connects to the [Usagi service](https://github.com/bgwastu/usagi).
   - `bb usagi` — Formatted overview of all accounts, meters, remaining percentages, and reset countdowns.
   - `bb usagi list [--json]` — Quick summary or full JSON payload.
   - `bb usagi refresh` — Force an immediate re-fetch from the Usagi endpoint.
-- 🤖 **Agent Tool & Skill**:
-  - `get_ai_usage` agent tool allowing agents to verify rate-limits before or during heavy batch tasks.
-  - `skills/usagi/SKILL.md` injected for LLMs.
 
 ## Configuration
 
