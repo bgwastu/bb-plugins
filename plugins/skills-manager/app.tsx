@@ -1,13 +1,21 @@
-import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent } from "react";
 import { definePluginApp, experimental_Icon as Icon, useBbContext, useSdk,
   type PluginBrowserBbSdk } from "@get-bb/plugin-sdk/app";
-import { type Plugin, type Skill, originOf, providerLabel, scopeLabels } from "./inventory.js";
+import { type Plugin, type Skill, isBuiltInSkill, originOf, providerLabel, scopeLabels } from "./inventory.js";
 import { SkillDetail, type Workspace } from "./skill-detail.js";
 import { Registry } from "./registry.js";
 import { buttonClass, errorClass, fieldClass, mutedClass, errorMessage } from "./styles.js";
 
 type Project = Awaited<ReturnType<PluginBrowserBbSdk["projects"]["list"]>>[number];
 type Environment = Awaited<ReturnType<PluginBrowserBbSdk["environments"]["list"]>>[number];
+
+const tabs = [
+  { id: "user", label: "User" },
+  { id: "built-in", label: "Built-in" },
+  { id: "registry", label: "Browse registry" },
+] as const;
+
+type SkillsTab = (typeof tabs)[number]["id"];
 
 function SkillsPanel() {
   const sdk = useSdk();
@@ -31,7 +39,7 @@ function SkillsPanel() {
   const [source, setSource] = useState("");
   const [provider, setProvider] = useState("");
   const [editable, setEditable] = useState(false);
-  const [view, setView] = useState<"inventory" | "registry">("inventory");
+  const [view, setView] = useState<SkillsTab>("user");
   const [reload, setReload] = useState(0);
   const [setupReload, setSetupReload] = useState(0);
   const [setupError, setSetupError] = useState("");
@@ -108,23 +116,25 @@ function SkillsPanel() {
 
   const skills = inventory?.key === workspaceKey ? inventory.skills : [];
   const owners = useMemo(() => new Map(plugins.map((plugin) => [plugin.id, plugin])), [plugins]);
-  const scopes = [...new Set(skills.map((skill) => skill.scope))];
-  const providers = [...new Set(skills.flatMap((skill) => skill.providers))].sort();
+  const showInventory = view !== "registry";
+  const userView = view === "user";
+  const tabSkills = showInventory ? skills.filter((skill) => isBuiltInSkill(skill) === (view === "built-in")) : [];
+  const scopes = [...new Set(tabSkills.map((skill) => skill.scope))];
+  const providers = [...new Set(tabSkills.flatMap((skill) => skill.providers))].sort();
   const searchTerm = search.trim().toLowerCase();
-  const selected = skills.find((skill) => skill.id === selectedId);
+  const selected = tabSkills.find((skill) => skill.id === selectedId);
   const installedIds = new Set(skills.flatMap((skill) => skill.registrySkillId ? [skill.registrySkillId] : []));
-  const visible = skills.filter((skill) => {
+  const visible = tabSkills.filter((skill) => {
     if (source && skill.scope !== source) return false;
     if (provider && !skill.providers.includes(provider)) return false;
     if (editable && !skill.manageable) return false;
     return !searchTerm || [skill.name, skill.description, skill.filePath, originOf(skill, owners)]
       .some((text) => text?.toLowerCase().includes(searchTerm));
   }).sort((a, b) => a.name.localeCompare(b.name));
-  const editableVisible = visible.filter((skill) => skill.manageable);
-  const marked = skills.filter((skill) => skill.manageable && checked.has(skill.id));
+  const editableVisible = userView ? visible.filter((skill) => skill.manageable) : [];
+  const marked = userView ? tabSkills.filter((skill) => skill.manageable && checked.has(skill.id)) : [];
   const markedVisible = editableVisible.filter((skill) => checked.has(skill.id)).length;
   const filtersSet = Boolean(source || provider || editable || environmentId);
-  const showInventory = view === "inventory";
 
   useEffect(() => {
     if (selectedId) detail.current?.focus();
@@ -140,6 +150,34 @@ function SkillsPanel() {
     if (confirmation.length && !removalDialog.current?.open) removalDialog.current?.showModal();
     if (!confirmation.length && removalDialog.current?.open) removalDialog.current?.close();
   }, [confirmation.length]);
+
+  function changeTab(next: SkillsTab): void {
+    if (view === next) return;
+    setView(next);
+    setSelectedId("");
+    setChecked(new Set());
+    setSource("");
+    setProvider("");
+    setEditable(false);
+    setRemovedMessage("");
+    setRemovalErrors([]);
+  }
+
+  function navigateTabs(event: KeyboardEvent<HTMLDivElement>): void {
+    const current = tabs.findIndex((tab) => tab.id === view);
+    const last = tabs.length - 1;
+    let index: number;
+    switch (event.key) {
+      case "ArrowLeft": index = current === 0 ? last : current - 1; break;
+      case "ArrowRight": index = current === last ? 0 : current + 1; break;
+      case "Home": index = 0; break;
+      case "End": index = last; break;
+      default: return;
+    }
+    event.preventDefault();
+    changeTab(tabs[index].id);
+    event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')[index]?.focus();
+  }
 
   function changeWorkspace(next: Workspace): void {
     setWorkspace(next);
@@ -203,11 +241,14 @@ function SkillsPanel() {
     <div className="h-full overflow-y-auto bg-background">
       <main className="space-y-2 p-3">
         <header className="flex flex-wrap items-center justify-between gap-2">
-          <div role="group" aria-label="Skills view" className="flex items-center gap-0.5 rounded-md border p-0.5">
-            <button className="rounded px-2 py-1 text-xs font-medium hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-pressed:bg-muted"
-              aria-pressed={showInventory} onClick={() => setView("inventory")}>Installed</button>
-            <button className="rounded px-2 py-1 text-xs font-medium hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-pressed:bg-muted"
-              aria-pressed={!showInventory} onClick={() => setView("registry")}>Browse registry</button>
+          <div role="tablist" aria-label="Skills" onKeyDown={navigateTabs}
+            className="flex items-center gap-0.5 rounded-md border p-0.5">
+            {tabs.map(({ id, label }) => (
+              <button key={id} id={`skills-tab-${id}`} role="tab" type="button"
+                aria-selected={view === id} aria-controls="skills-tab-content" tabIndex={view === id ? 0 : -1}
+                className="rounded px-2 py-1 text-xs font-medium hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-selected:bg-muted"
+                onClick={() => changeTab(id)}>{label}</button>
+            ))}
           </div>
           {showInventory && workspace && (
             <div className="flex items-center gap-2 text-xs">
@@ -225,6 +266,7 @@ function SkillsPanel() {
           <button className={buttonClass} onClick={() => setSetupReload((n) => n + 1)}>Retry</button>
         </div>}
 
+        <div id="skills-tab-content" role="tabpanel" aria-labelledby={`skills-tab-${view}`} className="space-y-2">
         {!showInventory ? <Registry installed={installedIds} onInstalled={reloadInventory} /> : (
           <>
             <div className="flex items-center gap-1.5">
@@ -272,11 +314,11 @@ function SkillsPanel() {
                     {providers.map((id) => <option key={id} value={id}>{providerLabel(id)}</option>)}
                   </select>
                 </label>
-                <label className="col-span-2 flex items-center gap-1.5 text-xs font-medium">
+                {userView && <label className="col-span-2 flex items-center gap-1.5 text-xs font-medium">
                   <input type="checkbox" className="accent-current" checked={editable}
                     onChange={(event) => setEditable(event.target.checked)} />
                   Editable only
-                </label>
+                </label>}
                 {environmentError && <p role="alert" className={`${errorClass} col-span-full`}>{environmentError}</p>}
               </section>
             )}
@@ -302,18 +344,18 @@ function SkillsPanel() {
                     onClose={() => setSelectedId((current) => current === selected.id ? "" : current)} />
                 </div>
               )}
-              <section aria-label="Installed skills" className="min-w-0 overflow-hidden rounded-md border">
+              <section aria-label={userView ? "User skills" : "Built-in and plugin skills"} className="min-w-0 overflow-hidden rounded-md border">
                 <div className="flex min-h-8 flex-wrap items-center gap-1.5 border-b bg-muted/35 px-2 py-1">
-                  <label className="inline-flex flex-1 items-center gap-2 text-xs font-medium">
-                    <input ref={selectAll} type="checkbox" className="size-3.5 accent-current"
+                  <div className="inline-flex flex-1 items-center gap-2 text-xs font-medium">
+                    {userView && <input ref={selectAll} type="checkbox" className="size-3.5 accent-current"
                       aria-label="Select all visible editable skills"
                       disabled={editableVisible.length === 0 || removing}
                       checked={editableVisible.length > 0 && markedVisible === editableVisible.length}
-                      onChange={selectVisible} />
+                      onChange={selectVisible} />}
                     <span aria-live="polite">
-                      {marked.length ? `${marked.length} selected` : `${visible.length} of ${skills.length} skills`}
+                      {marked.length ? `${marked.length} selected` : `${visible.length} of ${tabSkills.length} skills`}
                     </span>
-                  </label>
+                  </div>
                   {marked.length > 0 && (
                     <>
                       <button className="rounded px-2 py-1 text-xs hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
@@ -325,16 +367,17 @@ function SkillsPanel() {
                 </div>
                 {inventory?.key === workspaceKey && visible.length === 0 && (
                   <p className={`${mutedClass} p-3`}>
-                    {skills.length ? "No skills match these filters." : "BB discovered no skills in this workspace."}
+                    {tabSkills.length ? "No skills match these filters." : userView ? "No user skills in this workspace." : "No built-in or plugin skills in this workspace."}
                   </p>
                 )}
                 <ul className="divide-y">
                   {visible.map((skill) => {
                     const origin = originOf(skill, owners);
-                    const isChecked = skill.manageable && checked.has(skill.id);
+                    const canSelect = userView && skill.manageable;
+                    const isChecked = canSelect && checked.has(skill.id);
                     return (
                       <li key={skill.id} className={`flex min-h-9 items-center gap-1 px-2 ${isChecked ? "bg-muted/60" : ""}`}>
-                        {skill.manageable ? (
+                        {canSelect ? (
                           <input type="checkbox" className="size-3.5 shrink-0 accent-current"
                             aria-label={`Select ${skill.name}`} checked={isChecked} disabled={removing}
                             onChange={(event) => checkSkills([skill.id], event.target.checked)} />
@@ -358,6 +401,8 @@ function SkillsPanel() {
             </div>
           </>
         )}
+
+        </div>
 
         <dialog ref={removalDialog} aria-labelledby="confirm-delete-skills"
           className="m-auto w-[calc(100%_-_2rem)] max-w-md rounded-lg border bg-background p-3 text-foreground shadow-lg backdrop:bg-black/50"

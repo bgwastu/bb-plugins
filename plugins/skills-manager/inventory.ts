@@ -21,7 +21,18 @@ export function providerLabel(id: string): string {
   return id;
 }
 
+function isProviderSystemSkill(skill: Skill): boolean {
+  return skill.scope === "provider-user" && !skill.manageable && /(?:^|[/\\])\.system[/\\]/.test(skill.filePath);
+}
+
+export function isBuiltInSkill(skill: Skill): boolean {
+  return skill.scope === "bb-builtin" || skill.scope === "plugin" || isProviderSystemSkill(skill);
+}
+
 export function originOf(skill: Skill, plugins: ReadonlyMap<string, Plugin>): string {
+  if (isProviderSystemSkill(skill)) {
+    return skill.providers.length ? `Built into ${skill.providers.map(providerLabel).join(", ")}` : "Built into provider";
+  }
   if (skill.scope !== "plugin") return scopeLabels[skill.scope];
 
   const owner = skill.pluginId ?? "Unknown owner";
