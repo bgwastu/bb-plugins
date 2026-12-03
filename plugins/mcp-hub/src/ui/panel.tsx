@@ -151,7 +151,7 @@ export function McpPanel({ subPath }: { subPath: string }) {
             <h1 className="text-base font-semibold">MCP servers</h1>
             {snapshot && servers.length > 0 && (
               <p className="text-xs text-muted-foreground">
-                {enabled} of {servers.length} enabled · {snapshot.offered} {snapshot.offered === 1 ? "tool" : "tools"} available
+                {enabled} of {servers.length} servers enabled
               </p>
             )}
           </div>
