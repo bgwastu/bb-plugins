@@ -18,7 +18,7 @@ export function McpComposerAction() {
       type="button"
       variant="outline"
       size="sm"
-      className="h-6 shrink-0 gap-px px-1.5 focus-visible:ring-2 [&_svg]:size-3.5"
+      className="h-6 shrink-0 gap-1 px-1.5 focus-visible:ring-2 [&_svg]:size-3.5"
       aria-label={enabled === undefined ? "MCP servers" : `MCP servers, ${enabled} enabled`}
       aria-haspopup="dialog"
       onClick={() => composer.experimental_openPopup(MCP_POPUP_ID)}
@@ -78,7 +78,7 @@ export function McpComposerPopup() {
   }
 
   return (
-    <div className="flex max-h-[min(19rem,60dvh)] w-full min-w-0 flex-col sm:w-60">
+    <div className="flex max-h-[min(19rem,60dvh)] w-full min-w-0 flex-col">
       <div className="min-h-0 overflow-y-auto overscroll-contain p-1">
         {loading && !snapshot && <p className="px-2 py-1 text-xs text-muted-foreground">Loading servers…</p>}
         {!snapshot && error && (
