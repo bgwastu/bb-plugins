@@ -2,34 +2,29 @@ import { useState } from "react";
 import { experimental_Icon as Icon, useBbNavigate, useComposer } from "@get-bb/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
-import type { ServerView } from "../../contract.js";
-import { currentOrigin, errorText, useSnapshot } from "./data.js";
+import { errorText, useSnapshot } from "./data.js";
 import { useApi } from "./rpc.js";
-import { ServerStatus } from "./server-status.js";
+import { serverState } from "./server-status.js";
 
 export const MCP_POPUP_ID = "servers";
 
 export function McpComposerAction() {
   const composer = useComposer();
   const { snapshot } = useSnapshot();
-  const on = snapshot?.servers.filter((server) => server.enabled).length ?? 0;
+  const enabled = snapshot?.servers.filter((server) => server.enabled).length;
 
   return (
     <Button
       type="button"
       variant="outline"
       size="sm"
-      className="h-7 gap-1.5 px-2 focus-visible:ring-2"
-      aria-label="MCP servers"
+      className="h-6 shrink-0 gap-px px-1.5 focus-visible:ring-2 [&_svg]:size-3.5"
+      aria-label={enabled === undefined ? "MCP servers" : `MCP servers, ${enabled} enabled`}
       aria-haspopup="dialog"
       onClick={() => composer.experimental_openPopup(MCP_POPUP_ID)}
     >
       <Icon name="mcp-hub/mcp" className="size-3.5" aria-hidden />
-      MCP
-      <span aria-hidden className="min-w-[2ch] text-center tabular-nums text-muted-foreground">
-        {snapshot ? on : "–"}
-      </span>
-      <Icon name="ChevronDown" className="size-3 text-muted-foreground" aria-hidden />
+      <span aria-hidden className="tabular-nums text-muted-foreground">{enabled ?? "–"}</span>
     </Button>
   );
 }
@@ -40,14 +35,10 @@ export function McpComposerPopup() {
   const rpc = useApi();
   const { snapshot, error, loading, refresh } = useSnapshot();
   const [pending, setPending] = useState<string[]>([]);
-  const [rowErrors, setRowErrors] = useState<Record<string, string>>({});
   const [message, setMessage] = useState("");
   const [failure, setFailure] = useState("");
   const [applying, setApplying] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
-
   const servers = snapshot?.servers ?? [];
-  const on = servers.filter((server) => server.enabled).length;
   const threadId = composer.scope.kind === "new-thread" ? null : composer.scope.threadId;
 
   function manage(subPath?: string): void {
@@ -55,35 +46,17 @@ export function McpComposerPopup() {
     navigate.toPluginPanel("mcp-hub", subPath ? { subPath } : undefined);
   }
 
-  async function runForServer(server: ServerView, run: () => Promise<void>): Promise<void> {
-    setPending((ids) => [...ids, server.id]);
-    setRowErrors((errors) => ({ ...errors, [server.id]: "" }));
-    try {
-      await run();
-    } catch (caught) {
-      setRowErrors((errors) => ({ ...errors, [server.id]: errorText(caught) }));
-    } finally {
-      await refresh();
-      setPending((ids) => ids.filter((id) => id !== server.id));
-    }
-  }
-
-  async function refreshTools(): Promise<void> {
-    setRefreshing(true);
+  async function toggle(id: string, enabled: boolean): Promise<void> {
+    setPending((ids) => [...ids, id]);
     setFailure("");
     setMessage("");
     try {
-      const result = await rpc.refreshTools({ origin: currentOrigin() });
-      if (result.failed) {
-        setFailure(`Could not refresh ${result.failed} ${result.failed === 1 ? "server" : "servers"}.`);
-      } else {
-        setMessage(`${result.tools} ${result.tools === 1 ? "tool" : "tools"} refreshed.`);
-      }
+      await rpc.serverEnabled({ id, enabled });
     } catch (caught) {
       setFailure(errorText(caught));
     } finally {
       await refresh();
-      setRefreshing(false);
+      setPending((ids) => ids.filter((pendingId) => pendingId !== id));
     }
   }
 
@@ -94,9 +67,9 @@ export function McpComposerPopup() {
     setMessage("");
     try {
       const result = await rpc.restartThread({ threadId, interrupt: false });
-      setMessage(result.deferred
-        ? "The tool list will apply after this turn."
-        : result.restarted ? "The latest tools will load on the next message." : "This thread could not be refreshed.");
+      if (result.deferred) setMessage("Applies after this turn.");
+      else if (result.restarted) setMessage("Applies on the next message.");
+      else setFailure("Could not refresh this thread.");
     } catch (caught) {
       setFailure(errorText(caught));
     } finally {
@@ -105,87 +78,44 @@ export function McpComposerPopup() {
   }
 
   return (
-    <div className="flex max-h-[min(28rem,65dvh)] w-full min-w-0 flex-col sm:w-[22rem]">
-      <header className="flex shrink-0 items-center gap-2 border-b px-3 py-2.5">
-        <Icon name="mcp-hub/mcp" className="size-4 shrink-0" aria-hidden />
-        <div className="min-w-0 flex-1">
-          <h2 className="text-sm font-semibold">MCP servers</h2>
-          {snapshot && <p className="text-xs text-muted-foreground">{on} of {servers.length} enabled</p>}
-        </div>
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={refreshing || on === 0}
-          onClick={() => void refreshTools()}
-        >
-          {refreshing ? "Refreshing…" : "Refresh tools"}
-        </Button>
-      </header>
-
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 py-1.5">
-        {loading && !snapshot && <p className="px-2 py-4 text-sm text-muted-foreground">Loading servers…</p>}
-        {!snapshot && error && <Button variant="ghost" size="sm" onClick={() => void refresh()}>Retry loading</Button>}
+    <div className="flex max-h-[min(19rem,60dvh)] w-full min-w-0 flex-col sm:w-60">
+      <div className="min-h-0 overflow-y-auto overscroll-contain p-1">
+        {loading && !snapshot && <p className="px-2 py-1 text-xs text-muted-foreground">Loading servers…</p>}
+        {!snapshot && error && (
+          <Button variant="ghost" size="sm" className="h-7" onClick={() => void refresh()}>Retry loading</Button>
+        )}
         {snapshot && servers.length === 0 && (
-          <div className="space-y-2 px-2 py-4">
-            <p className="text-sm text-muted-foreground">No MCP servers configured.</p>
-            <Button variant="outline" size="sm" onClick={() => manage("add")}>Add server</Button>
-          </div>
+          <p className="px-2 py-1 text-xs text-muted-foreground">No servers configured.</p>
         )}
         {servers.map((server) => {
+          const state = serverState(server);
           const busy = pending.includes(server.id);
-          const needsAttention = server.enabled && (server.state === "needs-auth" || server.state === "failed");
-          const issue = rowErrors[server.id] || (needsAttention ? server.error : null);
           return (
-            <div key={server.id} className="rounded-md px-2 py-2 hover:bg-muted/45">
-              <div className="flex min-h-8 items-center gap-3">
-                <div className="min-w-0 flex-1">
-                  <p className="break-words text-sm font-medium">{server.name}</p>
-                  <div className="text-xs text-muted-foreground">
-                    {busy ? "Updating…" : <ServerStatus server={server} />}
-                    {server.enabled && server.toolCount !== null && ` · ${server.toolCount} ${server.toolCount === 1 ? "tool" : "tools"}`}
-                  </div>
-                </div>
-                <Switch
-                  checked={server.enabled}
-                  disabled={busy}
-                  onCheckedChange={(enabled) => void runForServer(server, async () => {
-                    await rpc.serverEnabled({ id: server.id, enabled });
-                  })}
-                  aria-label={`Enable ${server.name} for all threads`}
-                />
-              </div>
-              {issue && <p className="mt-1 break-words text-xs text-destructive">{issue}</p>}
-              {needsAttention && (
-                server.authorizationUrl ? (
-                  <Button asChild size="sm" variant="link" className="h-7 px-0">
-                    <a href={server.authorizationUrl} target="_blank" rel="noreferrer">Finish signing in</a>
-                  </Button>
-                ) : (
-                  <Button size="sm" variant="link" className="h-7 px-0" disabled={busy || server.refreshing}
-                    onClick={() => void runForServer(server, async () => {
-                      const result = await rpc.serverConnect({ id: server.id, origin: currentOrigin() });
-                      if (result.error && !result.authorizationUrl) throw new Error(result.error);
-                    })}
-                  >
-                    {server.state === "needs-auth" ? "Sign in" : "Reconnect"}
-                  </Button>
-                )
-              )}
+            <div key={server.id} className="flex min-h-7 items-center gap-2 rounded px-2 py-0.5 hover:bg-muted/50">
+              <span className={`size-1.5 shrink-0 rounded-full ${state.dot}`}
+                role="img" aria-label={state.label} title={server.error ?? state.label} />
+              <span className="min-w-0 flex-1 truncate text-xs" title={server.name}>{server.name}</span>
+              <Switch checked={server.enabled} disabled={busy}
+                onCheckedChange={(enabled) => void toggle(server.id, enabled)}
+                aria-label={`Enable ${server.name} for all threads`} />
             </div>
           );
         })}
       </div>
-
-      <footer className="shrink-0 border-t px-3 py-2">
-        {message && <p role="status" className="mb-1.5 text-xs text-muted-foreground">{message}</p>}
-        {(failure || error) && <p role="alert" className="mb-1.5 text-xs text-destructive">{failure || error}</p>}
-        <div className="flex flex-wrap items-center justify-between gap-1">
-          <Button variant="ghost" size="sm" onClick={() => manage()}>Manage servers</Button>
+      <footer className="shrink-0 border-t p-1">
+        {message && <p role="status" className="px-2 py-0.5 text-xs text-muted-foreground">{message}</p>}
+        {(failure || error) && <p role="alert" className="break-words px-2 py-0.5 text-xs text-destructive">{failure || error}</p>}
+        <div className="flex justify-between gap-1">
+          <Button variant="ghost" size="sm" className="h-7 px-2"
+            onClick={() => manage(snapshot && servers.length === 0 ? "add" : undefined)}
+          >
+            {snapshot && servers.length === 0 ? "Add server" : "Manage servers"}
+          </Button>
           {threadId && servers.length > 0 && (
-            <Button variant="outline" size="sm" disabled={applying || refreshing || pending.length > 0}
+            <Button variant="ghost" size="sm" className="h-7 px-2" disabled={applying || pending.length > 0}
               onClick={() => void apply()}
             >
-              {applying ? "Applying…" : "Apply to this thread"}
+              {applying ? "Applying…" : "Apply to thread"}
             </Button>
           )}
         </div>

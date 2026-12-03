@@ -87,7 +87,7 @@ export function ServerDetail(props: {
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open) props.onClose(); }}>
-      <DialogContent className="max-h-[88dvh] overflow-y-auto sm:max-w-2xl">
+      <DialogContent className="max-h-[88dvh] gap-3 overflow-y-auto p-4 sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 break-words">
             <Icon name="mcp-hub/mcp" className="size-5 shrink-0" aria-hidden />
@@ -96,8 +96,8 @@ export function ServerDetail(props: {
           <DialogDescription className="break-all font-mono text-xs">{serverTarget(server)}</DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-4">
-          <dl className="grid grid-cols-2 gap-3 rounded-lg border bg-muted/25 p-3 text-xs sm:grid-cols-3">
+        <div className="space-y-2.5">
+          <dl className="grid grid-cols-2 gap-2 rounded-md border bg-muted/25 p-2 text-xs sm:grid-cols-3">
             <div>
               <dt className="mb-1 text-muted-foreground">Connection</dt>
               <dd><ServerStatus server={server} /></dd>

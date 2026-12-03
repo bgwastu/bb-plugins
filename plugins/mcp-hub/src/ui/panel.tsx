@@ -145,12 +145,12 @@ export function McpPanel({ subPath }: { subPath: string }) {
 
   return (
     <div className="h-full overflow-y-auto">
-      <main className="mx-auto w-full max-w-4xl space-y-5 px-4 py-5 sm:px-6 sm:py-7">
-        <header className="flex flex-wrap items-center justify-between gap-3">
+      <main className="w-full max-w-4xl space-y-2 p-3">
+        <header className="flex flex-wrap items-center justify-between gap-2">
           <div className="min-w-0">
-            <h1 className="text-xl font-semibold tracking-tight">MCP servers</h1>
+            <h1 className="text-base font-semibold">MCP servers</h1>
             {snapshot && servers.length > 0 && (
-              <p className="mt-1 text-sm text-muted-foreground">
+              <p className="text-xs text-muted-foreground">
                 {enabled} of {servers.length} enabled · {snapshot.offered} {snapshot.offered === 1 ? "tool" : "tools"} available
               </p>
             )}
@@ -184,7 +184,7 @@ export function McpPanel({ subPath }: { subPath: string }) {
 
         {loading && !snapshot && <p role="status" className="text-sm text-muted-foreground">Loading servers…</p>}
         {snapshot && servers.length === 0 && (
-          <div className="flex flex-col items-center gap-2 rounded-lg border border-dashed px-4 py-12 text-center">
+          <div className="flex flex-col items-center gap-1 rounded-md border border-dashed p-5 text-center">
             <Icon name="mcp-hub/mcp" className="size-7 text-muted-foreground" aria-hidden />
             <h2 className="text-sm font-semibold">No MCP servers configured</h2>
             <p className="text-sm text-muted-foreground">Add a remote endpoint or a local command.</p>
@@ -192,9 +192,9 @@ export function McpPanel({ subPath }: { subPath: string }) {
         )}
 
         {servers.length > 0 && (
-          <section aria-label="Configured servers" className="overflow-hidden rounded-xl border bg-card">
+          <section aria-label="Configured servers" className="overflow-hidden rounded-md border bg-card">
             {servers.length > 1 && (
-              <div className="flex flex-wrap items-center gap-2 border-b bg-muted/25 p-3">
+              <div className="flex flex-wrap items-center gap-1.5 border-b bg-muted/25 px-2 py-1.5">
                 <Input aria-label="Search servers" placeholder="Search servers" value={query}
                   onChange={(event) => setQuery(event.target.value)} className="min-w-36 flex-1" />
                 <select aria-label="Filter by status" className="h-8 rounded-md border border-input bg-background px-2.5 text-xs focus-visible:ring-2 focus-visible:ring-ring"
@@ -210,22 +210,22 @@ export function McpPanel({ subPath }: { subPath: string }) {
             {visible.length > 0 ? (
               <ul className="divide-y">
                 {visible.map((server) => (
-                  <li key={server.id} className="flex items-center gap-2 px-2 py-1.5 sm:gap-3 sm:px-3">
-                    <button type="button" className="flex min-w-0 flex-1 items-center gap-3 rounded-lg px-2 py-2.5 text-left hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  <li key={server.id} className="flex items-center gap-2 px-2 py-0.5">
+                    <button type="button" className="flex min-w-0 flex-1 items-center gap-2 rounded px-1.5 py-1.5 text-left hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       onClick={() => setOpenId(server.id)}
                     >
-                      <span className="hidden size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground sm:inline-flex">
+                      <span className="hidden size-6 shrink-0 items-center justify-center text-muted-foreground sm:inline-flex">
                         <Icon name={server.transport === "stdio" ? "Terminal" : "mcp-hub/mcp"} fallback="mcp-hub/mcp" className="size-4" aria-hidden />
                       </span>
-                      <span className="grid min-w-0 flex-1 gap-1 sm:grid-cols-[minmax(0,1fr)_7.5rem] sm:items-center">
+                      <span className="grid min-w-0 flex-1 gap-x-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,12rem)] sm:items-center">
                         <span className="min-w-0">
                           <span className="block truncate text-sm font-semibold">{server.name}</span>
-                          <span className="mt-0.5 block truncate font-mono text-xs text-muted-foreground">{serverTarget(server)}</span>
+                          <span className="block truncate text-xs text-muted-foreground">{serverTarget(server)}</span>
                         </span>
-                        <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 sm:block">
+                        <span className="flex flex-wrap items-center gap-x-2 sm:justify-end">
                           <ServerStatus server={server} />
                           {server.toolCount !== null && (
-                            <span className="text-xs tabular-nums text-muted-foreground sm:block">
+                            <span className="min-w-12 text-xs tabular-nums text-muted-foreground sm:text-right">
                               {server.toolCount} {server.toolCount === 1 ? "tool" : "tools"}
                             </span>
                           )}
