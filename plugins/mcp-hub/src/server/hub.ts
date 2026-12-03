@@ -15,6 +15,7 @@ import type { ServerInput, ServerView, Snapshot, ToolView } from "../../contract
 import { oauthRedirectUriFor } from "../../contract.js";
 import { resolveSelection } from "./selection.js";
 import { storedRedirectUri } from "../mcp/oauth.js";
+import { checkToolSchema } from "./tools.js";
 
 export interface Restarter {
   apply(threadId: string, interrupt: boolean): Promise<{ restarted: boolean; deferred: boolean }>;
@@ -48,8 +49,7 @@ export function createRestarter(bb: BbPluginApi): Restarter {
       try {
         await bb.sdk.threads.stop({ threadId });
       } catch {
-        // A thread that is already released needs no stop; the new selection
-        // applies to the session the next message constructs.
+        return { restarted: false, deferred: false };
       }
       return { restarted: true, deferred: false };
     },
@@ -77,10 +77,10 @@ export interface Hub {
   createServer(input: ServerInput, origin?: string): Promise<{ id: string; authorizationUrl: string | null; error: string | null }>;
   updateServer(input: ServerInput, origin?: string): Promise<{ id: string; authorizationUrl: string | null; error: string | null }>;
   removeServer(id: string): Promise<void>;
-  setServerEnabled(id: string, enabled: boolean): void;
-  sync(server: ServerRecord, origin?: string): Promise<{ tools: number; added: string[]; changed: boolean }>;
-  syncById(id: string, origin?: string): Promise<{ tools: number; added: string[]; changed: boolean }>;
-  syncAll(): Promise<{ servers: number; tools: number; failed: number }>;
+  setServerEnabled(id: string, enabled: boolean): Promise<void>;
+  sync(server: ServerRecord, origin?: string, fromNotification?: boolean): Promise<SyncResult>;
+  syncById(id: string, origin?: string): Promise<SyncResult>;
+  syncAll(origin?: string): Promise<{ servers: number; tools: number; failed: number }>;
   connect(id: string, origin?: string): Promise<{ state: ServerView["state"]; authorizationUrl: string | null; tools: number; error: string | null }>;
   disconnect(id: string): Promise<void>;
   completeOAuth(id: string, code: string, origin?: string): Promise<{ tools: number; error: string | null }>;
@@ -91,7 +91,11 @@ export interface Hub {
   calls(serverId: string, limit: number): ReturnType<Store["listCalls"]>;
   /** Stops a thread so its next message builds a session from the current switches. */
   restartThread(threadId: string, interrupt: boolean): Promise<{ restarted: boolean; deferred: boolean }>;
+  dispose(): void;
 }
+
+interface SyncResult { tools: number; added: string[]; changed: boolean }
+interface QueuedRefresh { promise: Promise<SyncResult>; reconnect: boolean; origin?: string }
 
 function cleanArgs(args: string[] | undefined): string[] {
   return (args ?? []).map((arg) => arg.trim()).filter((arg) => arg.length > 0);
@@ -99,6 +103,17 @@ function cleanArgs(args: string[] | undefined): string[] {
 
 export function createHub(bb: BbPluginApi, deps: HubDeps): Hub {
   const { store, secrets, connections, restarter } = deps;
+  const refreshes = new Map<string, {
+    controller: AbortController;
+    current: Promise<SyncResult>;
+    followUp?: QueuedRefresh;
+  }>();
+  let disposed = false;
+
+  function invalidate(id: string): void {
+    refreshes.get(id)?.controller.abort(new Error("Server configuration changed during refresh."));
+    refreshes.delete(id);
+  }
 
   function secretFlags(id: string): {
     hasBearer: boolean;
@@ -136,8 +151,9 @@ export function createHub(bb: BbPluginApi, deps: HubDeps): Hub {
       redirectUri: origin ? oauthRedirectUriFor(origin) : null,
       registeredRedirectUri: storedRedirectUri(secrets, server.id),
       state: status.state,
+      refreshing: refreshes.has(server.id),
       protocol: status.protocol,
-      toolCount: status.toolCount ?? store.listTools(server.id).filter((tool) => !tool.missing).length,
+      toolCount: store.listTools(server.id).filter((tool) => !tool.missing).length,
       error: status.error,
       authorizationUrl: status.authorizationUrl,
     };
@@ -159,7 +175,7 @@ export function createHub(bb: BbPluginApi, deps: HubDeps): Hub {
   }
 
   function snapshot(origin?: string): Snapshot {
-    const selection = resolveSelection(store, deps.registered());
+    const selection = resolveSelection(store, deps.registered(), undefined, deps.toolProblem);
     return {
       servers: store.listServers().map((server) => serverView(server, origin)),
       tools: store.listTools().map(toolView),
@@ -217,21 +233,62 @@ export function createHub(bb: BbPluginApi, deps: HubDeps): Hub {
     });
   }
 
-  async function sync(server: ServerRecord, origin?: string) {
-    const discovered = await connections.discover(server, { origin });
-    const changed = store.syncTools(server.id, discovered, Date.now());
-    const added = deps.registerTools();
+  function refresh(id: string, origin?: string, followUp = false, reconnect = false): Promise<SyncResult> {
+    if (disposed) return Promise.reject(new Error("MCP Hub is stopping."));
+
+    async function read(signal: AbortSignal, replace: boolean): Promise<SyncResult> {
+      signal.throwIfAborted();
+      const server = store.getServer(id);
+      if (!server?.enabled) throw new Error("Turn on this MCP server before refreshing it.");
+      if (replace) await connections.close(id);
+      signal.throwIfAborted();
+      const discovered = await connections.discover(server, { origin, signal });
+      signal.throwIfAborted();
+      const changed = store.syncTools(id, discovered, Date.now());
+      return { tools: discovered.length, added: deps.registerTools(), changed };
+    }
+
+    const active = refreshes.get(id);
+    if (active) {
+      if (!followUp && !reconnect) return active.followUp?.promise ?? active.current;
+      if (active.followUp) {
+        if (reconnect) active.followUp.reconnect = true;
+        if (origin) active.followUp.origin = origin;
+        return active.followUp.promise;
+      }
+      const queued: QueuedRefresh = {
+        origin,
+        reconnect,
+        promise: active.current.catch(() => undefined).then(() => {
+          active.controller.signal.throwIfAborted();
+          if (refreshes.get(id) === active) refreshes.delete(id);
+          return refresh(id, queued.origin, false, queued.reconnect);
+        }),
+      };
+      active.followUp = queued;
+      return queued.promise;
+    }
+
+    const controller = new AbortController();
+    const current = Promise.resolve().then(() => read(controller.signal, reconnect)).finally(() => {
+      const entry = refreshes.get(id);
+      if (entry?.controller !== controller) return;
+      if (!entry.followUp) refreshes.delete(id);
+      deps.publish();
+    });
+    refreshes.set(id, { controller, current });
     deps.publish();
-    return { tools: discovered.length, added, changed };
+    return current;
   }
 
-  async function connect(server: ServerRecord, origin?: string) {
+  function sync(server: ServerRecord, origin?: string, fromNotification?: boolean) {
+    return refresh(server.id, origin, fromNotification);
+  }
+
+  async function connect(server: ServerRecord, origin?: string, reconnect = false) {
     try {
-      const tools = await connections.discover(server, { origin });
-      store.syncTools(server.id, tools, Date.now());
-      deps.registerTools();
-      deps.publish();
-      return { state: "ready" as const, authorizationUrl: null, tools: tools.length, error: null };
+      const result = await refresh(server.id, origin, false, reconnect);
+      return { state: "ready" as const, authorizationUrl: null, tools: result.tools, error: null };
     } catch (error) {
       const status = connections.status(server.id);
       deps.publish();
@@ -294,6 +351,7 @@ export function createHub(bb: BbPluginApi, deps: HubDeps): Hub {
         oauthScopes: input.oauthScopes?.trim() ? input.oauthScopes.trim() : null,
         enabled: input.enabled,
       };
+      invalidate(record.id);
       store.saveServer(record);
       writeSecrets(record.id, input);
       // Headers, a token, a command or a URL all live in the transport this
@@ -308,15 +366,25 @@ export function createHub(bb: BbPluginApi, deps: HubDeps): Hub {
     },
 
     async removeServer(id) {
-      await connections.close(id);
+      invalidate(id);
       secrets.remove(id);
       store.removeServer(id);
+      await connections.close(id);
       deps.publish();
     },
 
-    setServerEnabled(id, enabled) {
+    async setServerEnabled(id, enabled) {
+      const server = store.getServer(id);
+      if (!server || server.enabled === enabled) return;
       store.setServerEnabled(id, enabled);
+      if (!enabled) {
+        invalidate(id);
+        await connections.close(id);
+      }
       deps.publish();
+      if (enabled) void refresh(id).catch((error: unknown) => {
+        deps.log.warn(`Could not refresh "${server.name}": ${String(error)}`);
+      });
     },
 
     sync,
@@ -327,19 +395,27 @@ export function createHub(bb: BbPluginApi, deps: HubDeps): Hub {
       return sync(server, origin);
     },
 
-    async syncAll() {
+    async syncAll(origin) {
       let servers = 0;
       let tools = 0;
       let failed = 0;
-      for (const server of store.listServers()) {
-        if (!server.enabled) continue;
-        try {
-          const result = await sync(server);
-          servers += 1;
-          tools += result.tools;
-        } catch (error) {
-          failed += 1;
-          deps.log.warn(`Could not read tools from "${server.name}": ${String(error)}`);
+      const enabled = store.listServers().filter((server) => server.enabled);
+      for (let offset = 0; offset < enabled.length; offset += 4) {
+        const batch = enabled.slice(offset, offset + 4);
+        for (const result of await Promise.all(batch.map(async (server) => {
+          try {
+            return await sync(server, origin);
+          } catch (error) {
+            deps.log.warn(`Could not read tools from "${server.name}": ${String(error)}`);
+            return null;
+          }
+        }))) {
+          if (result) {
+            servers += 1;
+            tools += result.tools;
+          } else {
+            failed += 1;
+          }
         }
       }
       return { servers, tools, failed };
@@ -348,11 +424,12 @@ export function createHub(bb: BbPluginApi, deps: HubDeps): Hub {
     async connect(id, origin) {
       const server = store.getServer(id);
       if (!server) throw new Error("That server no longer exists.");
-      const result = await connect(server, origin);
+      const result = await connect(server, origin, true);
       return result;
     },
 
     async disconnect(id) {
+      invalidate(id);
       await connections.close(id);
       deps.publish();
     },
@@ -365,12 +442,10 @@ export function createHub(bb: BbPluginApi, deps: HubDeps): Hub {
       const server = store.getServer(id);
       if (!server) throw new Error("That server no longer exists.");
       try {
+        invalidate(id);
         await connections.finishAuth(server, code, origin);
-        const tools = await connections.discover(server, { origin });
-        store.syncTools(server.id, tools, Date.now());
-        deps.registerTools();
-        deps.publish();
-        return { tools: tools.length, error: null };
+        const result = await refresh(id, origin);
+        return { tools: result.tools, error: null };
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         deps.publish();
@@ -391,6 +466,9 @@ export function createHub(bb: BbPluginApi, deps: HubDeps): Hub {
         .listTools(server.id)
         .find((candidate) => candidate.name === request.tool || candidate.upstreamName === request.tool);
       if (!tool) throw new Error(`"${request.tool}" is not a tool on "${server.name}".`);
+      if (tool.missing) throw new Error(`"${request.tool}" is no longer available on "${server.name}".`);
+      const schemaProblem = checkToolSchema(tool.inputSchema);
+      if (schemaProblem) throw new Error(`"${request.tool}" is unavailable: ${schemaProblem}.`);
       const outcome = await executeTool({ connections }, { server, tool, arguments: request.arguments });
       store.recordCall({
         at: Date.now(),
@@ -411,6 +489,10 @@ export function createHub(bb: BbPluginApi, deps: HubDeps): Hub {
 
     async restartThread(threadId, interrupt) {
       return restarter.apply(threadId, interrupt);
+    },
+    dispose() {
+      disposed = true;
+      for (const id of refreshes.keys()) invalidate(id);
     },
   };
 }

@@ -67,8 +67,8 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
       setTimeout(() => {
         pendingSyncs.delete(serverId);
         const server = store.getServer(serverId);
-        if (!server || !hub) return;
-        void hub.sync(server).catch((error: unknown) => {
+        if (!server?.enabled || !hub) return;
+        void hub.sync(server, undefined, true).catch((error: unknown) => {
           log.warn(`Could not refresh "${server.name}": ${String(error)}`);
         });
       }, 400),
@@ -80,6 +80,7 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
     stdio,
     log,
     onToolsChanged: scheduleSync,
+    onConnectionClosed: () => publish(),
   });
 
   // Late-bound so the tool wrapper can call the hub, and the hub can ask the
@@ -109,19 +110,18 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
     registered: () => surfaces.names(),
     registerTools: () => surfaces.register(),
     toolProblem: (name) => surfaces.problem(name),
-    publish: () => {
-      try {
-        bb.realtime.publish(MCP_CHANGED, null);
-        // A dead grant reaches `bb plugin list` and the BB UI through this,
-        // without anyone opening the panel.
-        reportStatus();
-      } catch {
-        // A publish after dispose; nothing is listening.
-      }
-    },
+    publish,
     log,
   });
   const readyHub = hub;
+  function publish(): void {
+    try {
+      bb.realtime.publish(MCP_CHANGED, null);
+      reportStatus();
+    } catch {
+      // Background work can finish after the plugin is unloaded.
+    }
+  }
 
   // From the cache, before anything connects.
   const registeredNow = surfaces.register();
@@ -129,7 +129,7 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
 
   bb.agents.configure(() => {
     try {
-      const selection = resolveSelection(store, surfaces.names());
+      const selection = resolveSelection(store, surfaces.names(), undefined, surfaces.problem);
 
       const notes: string[] = [];
       if (selection.truncated) {
@@ -237,6 +237,7 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
   // Dispose hooks run before BB drains in-flight invocations, so this is the
   // only place that reliably reaps MCP clients and stdio children.
   bb.onDispose(async () => {
+    readyHub.dispose();
     for (const timer of pendingSyncs.values()) clearTimeout(timer);
     pendingSyncs.clear();
     await connections.closeAll();

@@ -10,7 +10,7 @@ import { StreamableHTTPError } from "@modelcontextprotocol/sdk/client/streamable
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { ServerRecord, ToolRecord } from "../storage/store.js";
 import { translateResult, type TranslatedResult } from "./content.js";
-import { isProtocolError, type ConnectionManager } from "./connection.js";
+import { describeConnectionError, isProtocolError, type ConnectionManager } from "./connection.js";
 import { checkArguments } from "./validate.js";
 
 export interface ExecuteOutcome {
@@ -27,16 +27,9 @@ export interface ExecuteDeps {
   now?: () => number;
 }
 
-function messageOf(error: unknown): string {
-  const cause = error instanceof Error ? (error as { cause?: unknown }).cause : undefined;
-  if (cause instanceof Error && cause.message) {
-    return `${(error as Error).message}: ${cause.message}`;
-  }
-  return error instanceof Error ? error.message : String(error);
-}
-
 function isUnauthorized(error: unknown): boolean {
   if (error instanceof UnauthorizedError) return true;
+  if (error instanceof Error && error.name === "NeedsAuthorizationError") return true;
   if (error instanceof StreamableHTTPError) return error.code === 401 || error.code === 403;
   return false;
 }
@@ -101,13 +94,13 @@ export async function executeTool(
     // A protocol error is the server doing its job: report it and keep the
     // connection, because other threads may be using it this second.
     if (isProtocolError(error)) {
-      const text = `The server refused the call: ${error.message} (code ${error.code}).`;
+      const text = `The server refused the call: ${describeConnectionError(error)} (code ${error.code}).`;
       return failed(text, now() - started);
     }
 
     if (isUnauthorized(error)) {
       const text = `"${server.name}" needs you to sign in again. Open the MCP settings and press Connect.`;
-      await deps.connections.markNeedsAuth(server.id, messageOf(error));
+      await deps.connections.markNeedsAuth(server.id, describeConnectionError(error));
       return failed(text, now() - started, true);
     }
 
@@ -117,7 +110,7 @@ export async function executeTool(
     await deps.connections.close(server.id);
     if (!tool.readOnly) {
       return failed(
-        `The connection to "${server.name}" failed: ${messageOf(error)}. The call may or may not have run; it was not retried because it is not marked read-only.`,
+        `The connection to "${server.name}" failed: ${describeConnectionError(error)}. The call may or may not have run; it was not retried because it is not marked read-only.`,
         now() - started,
       );
     }
@@ -132,7 +125,7 @@ export async function executeTool(
       };
     } catch (retryError) {
       if (isUnauthorized(retryError)) {
-        await deps.connections.markNeedsAuth(server.id, messageOf(retryError));
+        await deps.connections.markNeedsAuth(server.id, describeConnectionError(retryError));
         return failed(
           `"${server.name}" needs you to sign in again. Open the MCP settings and press Connect.`,
           now() - started,
@@ -140,7 +133,7 @@ export async function executeTool(
         );
       }
       return failed(
-        `The connection to "${server.name}" failed: ${messageOf(retryError)}`,
+        `The connection to "${server.name}" failed: ${describeConnectionError(retryError)}`,
         now() - started,
       );
     }

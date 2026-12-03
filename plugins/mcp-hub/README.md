@@ -10,14 +10,13 @@ in the same shape a native tool returns.
 
 ## Two surfaces
 
-**The management page** (Settings -> MCP) is the list: one row per server with
-its status dot, its target and a switch. Opening a row gives the tools with
-their own switches, a Test dialog that builds a form from the tool's schema,
-the recent calls with their errors, and Connect/Edit/Remove.
+**The MCP page** shows server status, tool counts, and global switches. Filter
+by name or status, then open a server for its connection details, searchable
+tools, and recent calls.
 
-**The MCP button in the composer footer** shows how many servers are on and
-opens the same switches, without leaving the conversation. It is the same
-state the page shows, not a copy of it.
+**The MCP button in the composer** shows the number of enabled servers. Open
+it to refresh tools, see server status, or change the global switches. On
+compact composers, open **MCP servers** from the plus menu.
 
 ## One switch per server
 
@@ -32,8 +31,8 @@ selection is clamped and the page says so.
 Turning something **off** is immediate: the tool stays registered but refuses
 the call, so a session that already has it cannot use it. Turning something
 **on** reaches a session only when that session is built, which is why the
-popup offers **Restart thread** after a change - it stops the thread so the
-next message starts fresh. Mid-turn, that stop waits for the turn to end.
+popup offers **Apply to this thread**. The next message starts a session with
+the latest tool list. If a turn is in progress, the stop waits for it to end.
 Anything the agent left running in the session - a background shell, a
 sub-agent - stops with it.
 
@@ -68,7 +67,11 @@ service at load, never on the plugin load path. State is `idle`, `connecting`,
   `npx` wrapper cannot leave grandchildren behind.
 - **HTTP**: Streamable HTTP first, with one SSE fallback - enough servers still
   speak only the older protocol. Auth headers are attached per request.
-- **`tools/list_changed`** triggers a coalesced resync of that server's catalog.
+- **Refresh tools** rereads the tool list. Discovery makes one new connection
+  attempt if an HTTP session expires. **Reconnect** explicitly replaces the
+  connection before reading the list.
+- **`tools/list_changed`** queues a refresh for that server. BB keeps the last
+  successful tool list and reports the failure when a refresh fails.
 - **A plugin reload is not needed for a selection change.** A changed schema is
   advertised to the next session through the selection's `parameters` override;
   only a changed *description* waits for the next reload, and nothing breaks
@@ -138,7 +141,7 @@ resurrect the old list. The old tables are left in place as a fallback.
 ```sh
 bb mcp-hub                          # servers, status, tool counts
 bb mcp-hub list --tools             # and every tool
-bb mcp-hub sync <server>            # reconnect and reread one server
+bb mcp-hub sync <server>            # reread one server's tools
 bb mcp-hub test <server>            # connect and report what it answers
 bb mcp-hub call <server> <tool> --args '{"query":"x"}'
 ```
@@ -147,20 +150,10 @@ bb mcp-hub call <server> <tool> --args '{"query":"x"}'
 
 ```bash
 npm install
-npm run verify   # lint, typecheck, tests, build
+npm run verify   # lint, typecheck, build
 bb plugin install . --yes
 bb plugin reload mcp-hub
 ```
 
 `npm run verify` must pass before a commit. `bb plugin build` writes
 `dist/server.js`, `dist/app.js`, and `dist/app.css`.
-
-Tests run against real MCP servers as child processes (`tests/fixtures/`), not
-mocks: the point of most of them is what the wire actually does when a server
-refuses a call or changes its tool list.
-
-`components/ui/` is vendored source this plugin owns (the shadcn model): edit
-the files freely - they never update out from under you. React and the
-BB-shimmed packages (the Radix portal primitives, `sonner`) are provided by the
-BB app at runtime and stay in `devDependencies`; everything else that is
-bundled belongs in `dependencies`.

@@ -12,12 +12,17 @@ export function registerRpc(bb: BbPluginApi, hub: Hub): void {
     server_create: (input) => hub.createServer(input, input.origin),
     server_update: (input) => hub.updateServer(input, input.origin),
     server_remove: (input) => hub.removeServer(input.id).then(() => ({})),
-    server_enabled: (input) => {
-      hub.setServerEnabled(input.id, input.enabled);
+    server_enabled: async (input) => {
+      await hub.setServerEnabled(input.id, input.enabled);
       return {};
     },
 
     server_connect: (input) => hub.connect(input.id, input.origin),
+    refresh_tools: async (input) => {
+      if (!input.id) return hub.syncAll(input.origin);
+      const result = await hub.syncById(input.id, input.origin);
+      return { servers: 1, tools: result.tools, failed: 0 };
+    },
     oauth_resolve: (input) => ({ id: hub.resolveOAuthState(input.state) }),
     oauth_complete: (input) => hub.completeOAuth(input.id, input.code, input.origin),
 

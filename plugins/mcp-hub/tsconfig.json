@@ -26,7 +26,6 @@
     "components",
     "lib",
     "hooks",
-    "src",
-    "tests"
+    "src"
   ]
 }

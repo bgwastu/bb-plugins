@@ -1,9 +1,7 @@
-// The management page: one line per server. The switch on the right is the
-// same switch the composer popup flips; everything else is one click deeper,
-// in the server's own drawer.
 import { useCallback, useEffect, useState } from "react";
-import { useBbNavigate } from "@get-bb/plugin-sdk/app";
+import { experimental_Icon as Icon, useBbNavigate } from "@get-bb/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import type { ServerView, ToolProblem, ToolView } from "../../contract.js";
 import { currentOrigin, errorText, useSnapshot } from "./data.js";
@@ -11,24 +9,7 @@ import { useApi } from "./rpc.js";
 import { ServerDetail } from "./server-detail.js";
 import { ServerFormDialog } from "./server-form.js";
 import { ToolTestDialog } from "./tool-test.js";
-
-function targetOf(server: ServerView): string {
-  return server.transport === "stdio"
-    ? [server.command, ...server.args].filter(Boolean).join(" ")
-    : (server.url ?? "");
-}
-
-function StateDot({ server }: { server: ServerView }) {
-  const tone =
-    server.state === "needs-auth" || server.state === "failed"
-      ? "bg-amber-500"
-      : server.state === "ready"
-        ? "bg-emerald-500"
-        : server.state === "connecting"
-          ? "bg-sky-500 animate-pulse"
-          : "bg-muted-foreground/40";
-  return <span className={`size-2 shrink-0 rounded-full ${tone}`} />;
-}
+import { ServerStatus, serverTarget } from "./server-status.js";
 
 function OAuthCallback({ subPath, onDone }: { subPath: string; onDone(): void }) {
   const rpc = useApi();
@@ -101,8 +82,13 @@ export function McpPanel({ subPath }: { subPath: string }) {
   const [formOpen, setFormOpen] = useState(false);
   const [openId, setOpenId] = useState<string | null>(null);
   const [testing, setTesting] = useState<{ server: ServerView; tool: string | null } | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string[]>([]);
+  const [query, setQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [refreshing, setRefreshing] = useState(false);
+  const [feedback, setFeedback] = useState<{ text: string; error: boolean } | null>(null);
   const goToPanel = useCallback(() => navigate.toPluginPanel("mcp-hub"), [navigate]);
+  const addingFromMenu = subPath === "add";
 
   if (subPath.startsWith("oauth/callback")) {
     return <OAuthCallback subPath={subPath} onDone={goToPanel} />;
@@ -111,101 +97,162 @@ export function McpPanel({ subPath }: { subPath: string }) {
   const servers = snapshot?.servers ?? [];
   const tools: ToolView[] = snapshot?.tools ?? [];
   const problems: ToolProblem[] = snapshot?.problems ?? [];
-  const broken = servers.filter(
-    (server) => server.enabled && (server.state === "needs-auth" || server.state === "failed"),
-  );
+  const enabled = servers.filter((server) => server.enabled).length;
+  const term = query.trim().toLowerCase();
+  const visible = servers.filter((server) => {
+    if (statusFilter === "enabled" && !server.enabled) return false;
+    if (statusFilter === "attention" && (!server.enabled || !["needs-auth", "failed"].includes(server.state))) return false;
+    if (statusFilter === "off" && server.enabled) return false;
+    return !term || [server.name, serverTarget(server)].some((value) => value.toLowerCase().includes(term));
+  });
 
   async function toggle(server: ServerView, enabled: boolean): Promise<void> {
-    setBusy(server.id);
+    setBusy((ids) => [...ids, server.id]);
+    setFeedback(null);
     try {
       await rpc.serverEnabled({ id: server.id, enabled });
       await refresh();
     } catch (caught) {
-      setBusy(caught instanceof Error ? caught.message : String(caught));
+      setFeedback({ text: errorText(caught), error: true });
     } finally {
-      setBusy(null);
+      setBusy((ids) => ids.filter((id) => id !== server.id));
     }
+  }
+
+  async function refreshAll(): Promise<void> {
+    setRefreshing(true);
+    setFeedback(null);
+    try {
+      const result = await rpc.refreshTools({ origin: currentOrigin() });
+      const text = result.failed
+        ? `${result.failed} ${result.failed === 1 ? "server needs" : "servers need"} attention.`
+        : `Refreshed ${result.tools} ${result.tools === 1 ? "tool" : "tools"}.`;
+      setFeedback({ text, error: result.failed > 0 });
+    } catch (caught) {
+      setFeedback({ text: errorText(caught), error: true });
+    } finally {
+      await refresh();
+      setRefreshing(false);
+    }
+  }
+
+  function addServer(): void {
+    setEditing(null);
+    setFormOpen(true);
   }
 
   const openServer = servers.find((server) => server.id === openId) ?? null;
 
   return (
-    <div className="flex h-full flex-col">
-      <div className="flex items-center gap-2 border-b px-4 py-3">
-        <h1 className="min-w-0 flex-1 text-sm font-semibold">MCP servers</h1>
-        <Button
-          size="sm"
-          onClick={() => {
-            setEditing(null);
-            setFormOpen(true);
-          }}
-        >
-          Add server
-        </Button>
-      </div>
-
-      <div className="flex-1 overflow-y-auto px-4 py-3">
-        {error ? (
-          <p className="mb-3 text-xs text-destructive">{error}</p>
-        ) : null}
-        {broken.length > 0 ? (
-          <p className="mb-3 text-xs text-amber-600">
-            {broken.map((server) => server.name).join(", ")} need
-            {broken.length === 1 ? "s" : ""} a sign-in. Open the server and press Connect.
-          </p>
-        ) : null}
-        {snapshot?.truncated ? (
-          <p className="mb-3 text-xs text-amber-600">
-            More than 256 tools are on. Turn some off in a server's drawer.
-          </p>
-        ) : null}
-
-        {loading && !snapshot ? <p className="text-xs text-muted-foreground">Loading…</p> : null}
-
-        {!loading && servers.length === 0 ? (
-          <div className="mt-10 space-y-2 text-center">
-            <p className="text-sm">No MCP servers yet.</p>
-            <Button
-              size="sm"
-              onClick={() => {
-                setEditing(null);
-                setFormOpen(true);
-              }}
-            >
-              Add server
-            </Button>
+    <div className="h-full overflow-y-auto">
+      <main className="mx-auto w-full max-w-4xl space-y-5 px-4 py-5 sm:px-6 sm:py-7">
+        <header className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0">
+            <h1 className="text-xl font-semibold tracking-tight">MCP servers</h1>
+            {snapshot && servers.length > 0 && (
+              <p className="mt-1 text-sm text-muted-foreground">
+                {enabled} of {servers.length} enabled · {snapshot.offered} {snapshot.offered === 1 ? "tool" : "tools"} available
+              </p>
+            )}
           </div>
-        ) : null}
-
-        <div className="space-y-1">
-          {servers.map((server) => (
-            <div
-              key={server.id}
-              className="flex items-center gap-3 rounded-md border px-3 py-2 transition-colors hover:bg-muted/40"
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" size="sm" variant="outline" disabled={refreshing || enabled === 0}
+              onClick={() => void refreshAll()}
             >
-              <StateDot server={server} />
-              <button
-                type="button"
-                className="min-w-0 flex-1 text-left"
-                onClick={() => setOpenId(server.id)}
-              >
-                <span className="block truncate text-sm">{server.name}</span>
-                <span className="block truncate font-mono text-[11px] text-muted-foreground">
-                  {targetOf(server)}
-                </span>
-              </button>
-              <Switch
-                checked={server.enabled}
-                disabled={busy === server.id}
-                onCheckedChange={(checked) => void toggle(server, checked)}
-                aria-label={`${server.name} on`}
-              />
-            </div>
-          ))}
-        </div>
-      </div>
+              {refreshing ? "Refreshing…" : "Refresh all"}
+            </Button>
+            <Button type="button" size="sm" onClick={addServer}>Add server</Button>
+          </div>
+        </header>
+
+        {snapshot?.truncated && (
+          <p className="rounded-md border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-sm text-amber-700 dark:text-amber-400">
+            New sessions can receive up to 256 tools. Turn off tools you rarely use to make room.
+          </p>
+        )}
+        {feedback && (
+          <p role={feedback.error ? "alert" : "status"} className={`text-sm ${feedback.error ? "text-destructive" : "text-muted-foreground"}`}>
+            {feedback.text}
+          </p>
+        )}
+        {error && (
+          <div className="flex flex-wrap items-center gap-2 rounded-md border px-3 py-2">
+            <p role="alert" className="text-sm text-destructive">{error}</p>
+            <Button variant="ghost" size="sm" onClick={() => void refresh()}>Retry loading</Button>
+          </div>
+        )}
+
+        {loading && !snapshot && <p role="status" className="text-sm text-muted-foreground">Loading servers…</p>}
+        {snapshot && servers.length === 0 && (
+          <div className="flex flex-col items-center gap-2 rounded-lg border border-dashed px-4 py-12 text-center">
+            <Icon name="mcp-hub/mcp" className="size-7 text-muted-foreground" aria-hidden />
+            <h2 className="text-sm font-semibold">No MCP servers configured</h2>
+            <p className="text-sm text-muted-foreground">Add a remote endpoint or a local command.</p>
+          </div>
+        )}
+
+        {servers.length > 0 && (
+          <section aria-label="Configured servers" className="overflow-hidden rounded-xl border bg-card">
+            {servers.length > 1 && (
+              <div className="flex flex-wrap items-center gap-2 border-b bg-muted/25 p-3">
+                <Input aria-label="Search servers" placeholder="Search servers" value={query}
+                  onChange={(event) => setQuery(event.target.value)} className="min-w-36 flex-1" />
+                <select aria-label="Filter by status" className="h-8 rounded-md border border-input bg-background px-2.5 text-xs focus-visible:ring-2 focus-visible:ring-ring"
+                  value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}
+                >
+                  <option value="all">All statuses</option>
+                  <option value="enabled">Enabled</option>
+                  <option value="attention">Needs attention</option>
+                  <option value="off">Off</option>
+                </select>
+              </div>
+            )}
+            {visible.length > 0 ? (
+              <ul className="divide-y">
+                {visible.map((server) => (
+                  <li key={server.id} className="flex items-center gap-2 px-2 py-1.5 sm:gap-3 sm:px-3">
+                    <button type="button" className="flex min-w-0 flex-1 items-center gap-3 rounded-lg px-2 py-2.5 text-left hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      onClick={() => setOpenId(server.id)}
+                    >
+                      <span className="hidden size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground sm:inline-flex">
+                        <Icon name={server.transport === "stdio" ? "Terminal" : "mcp-hub/mcp"} fallback="mcp-hub/mcp" className="size-4" aria-hidden />
+                      </span>
+                      <span className="grid min-w-0 flex-1 gap-1 sm:grid-cols-[minmax(0,1fr)_7.5rem] sm:items-center">
+                        <span className="min-w-0">
+                          <span className="block truncate text-sm font-semibold">{server.name}</span>
+                          <span className="mt-0.5 block truncate font-mono text-xs text-muted-foreground">{serverTarget(server)}</span>
+                        </span>
+                        <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 sm:block">
+                          <ServerStatus server={server} />
+                          {server.toolCount !== null && (
+                            <span className="text-xs tabular-nums text-muted-foreground sm:block">
+                              {server.toolCount} {server.toolCount === 1 ? "tool" : "tools"}
+                            </span>
+                          )}
+                        </span>
+                      </span>
+                      <Icon name="ChevronRight" className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                    </button>
+                    <Switch checked={server.enabled} disabled={busy.includes(server.id)}
+                      onCheckedChange={(checked) => void toggle(server, checked)}
+                      aria-label={`${server.name} on`} />
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <div className="space-y-2 p-5 text-sm text-muted-foreground">
+                <p>No servers match these filters.</p>
+                <Button variant="outline" size="sm" onClick={() => { setQuery(""); setStatusFilter("all"); }}>
+                  Clear filters
+                </Button>
+              </div>
+            )}
+          </section>
+        )}
+      </main>
 
       <ServerDetail
+        key={openServer?.id ?? "closed"}
         server={openServer}
         tools={tools}
         problems={problems}
@@ -223,10 +270,13 @@ export function McpPanel({ subPath }: { subPath: string }) {
       />
 
       <ServerFormDialog
-        open={formOpen}
+        open={formOpen || addingFromMenu}
         onOpenChange={(open) => {
           setFormOpen(open);
-          if (!open) setEditing(null);
+          if (!open) {
+            setEditing(null);
+            if (addingFromMenu) goToPanel();
+          }
         }}
         server={editing}
         onSaved={() => void refresh()}

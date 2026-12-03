@@ -111,7 +111,6 @@ export interface Store {
   saveServer(server: ServerRecord): void;
   removeServer(id: string): void;
   setServerEnabled(id: string, enabled: boolean): void;
-  touchServer(id: string, at: number): void;
   listTools(serverId?: string): ToolRecord[];
   getTool(name: string): ToolRecord | null;
   /** Replaces a server's tool list; returns whether anything changed. */
@@ -159,9 +158,6 @@ export function createStore(db: Database.Database): Store {
     },
     setServerEnabled(id, enabled) {
       db.prepare("UPDATE hub_servers SET enabled = ? WHERE id = ?").run(enabled ? 1 : 0, id);
-    },
-    touchServer(id, at) {
-      db.prepare("UPDATE hub_servers SET last_seen_at = ? WHERE id = ?").run(at, id);
     },
     listTools,
     getTool(name) {
@@ -211,6 +207,7 @@ export function createStore(db: Database.Database): Store {
             .run(serverId, prior.upstreamName);
           changed = true;
         }
+        db.prepare("UPDATE hub_servers SET last_seen_at = ? WHERE id = ?").run(at, serverId);
       })();
       return changed;
     },

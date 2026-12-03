@@ -36,6 +36,19 @@ export interface ToolSurfaces {
   problem(name: string): string | null;
 }
 
+export function checkToolSchema(schema: Record<string, unknown>): string | null {
+  if (schema.type !== undefined && schema.type !== "object") return "its schema does not describe an object";
+  try {
+    if (Buffer.byteLength(JSON.stringify(normaliseSchema(schema))) > 128 * 1024) {
+      return "its schema exceeds BB's 128 KiB limit";
+    }
+    const cycle = recursiveLocalRef(schema);
+    return cycle === null ? null : `its schema uses ${cycle} recursively, which some providers reject for a whole tool list`;
+  } catch {
+    return "its schema could not be read";
+  }
+}
+
 export function createToolSurfaces(bb: BbPluginApi, deps: ToolSurfacesDeps): ToolSurfaces {
   const registered = new Set<string>();
   const refused = new Map<string, string>();
@@ -58,7 +71,7 @@ export function createToolSurfaces(bb: BbPluginApi, deps: ToolSurfacesDeps): Too
     const server = deps.store.getServer(serverId);
     if (!server) return null;
     const tool = deps.store.listTools(serverId).find((candidate) => candidate.name === name);
-    if (!tool) return null;
+    if (!tool || tool.missing) return null;
     return { server, tool };
   }
 
@@ -66,13 +79,17 @@ export function createToolSurfaces(bb: BbPluginApi, deps: ToolSurfacesDeps): Too
     const added: string[] = [];
     for (const server of deps.store.listServers()) {
       for (const tool of deps.store.listTools(server.id)) {
-        if (tool.missing || registered.has(tool.name)) continue;
-        const cycle = recursiveLocalRef(tool.inputSchema);
-        if (cycle !== null) {
-          refused.set(
-            tool.name,
-            `its schema uses ${cycle} recursively, which some providers reject for a whole tool list`,
-          );
+        if (tool.missing) {
+          refused.delete(tool.name);
+          continue;
+        }
+        const problem = checkToolSchema(tool.inputSchema);
+        if (problem) {
+          refused.set(tool.name, problem);
+          continue;
+        }
+        if (registered.has(tool.name)) {
+          refused.delete(tool.name);
           continue;
         }
         const serverId = server.id;
@@ -80,6 +97,7 @@ export function createToolSurfaces(bb: BbPluginApi, deps: ToolSurfacesDeps): Too
         try {
           bb.agents.registerTool({
             name,
+            presentation: { icon: { glyph: "mcp-hub/mcp" } },
             description: descriptionFor(server, tool),
             parameters: normaliseSchema(tool.inputSchema),
             execute: async (params: unknown, ctx: { threadId: string }) => {
@@ -111,6 +129,10 @@ export function createToolSurfaces(bb: BbPluginApi, deps: ToolSurfacesDeps): Too
                   ],
                   isError: true,
                 };
+              }
+              const problem = refused.get(name);
+              if (problem) {
+                return { content: [{ type: "text" as const, text: `"${name}" is unavailable: ${problem}.` }], isError: true };
               }
               const outcome = await deps.execute({
                 server: live.server,

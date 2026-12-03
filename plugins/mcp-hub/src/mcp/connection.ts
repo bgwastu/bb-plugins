@@ -8,6 +8,7 @@
 // connection down here; protocol errors travel back as tool results.
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { UnauthorizedError } from "@modelcontextprotocol/sdk/client/auth.js";
+import { StreamableHTTPClientTransport, StreamableHTTPError } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import type { OAuthClientProvider } from "@modelcontextprotocol/sdk/client/auth.js";
 import {
@@ -43,6 +44,7 @@ export interface McpConnection {
 export interface ConnectOptions {
   /** The origin the panel is on, when a browser started this. */
   origin?: string;
+  signal?: AbortSignal;
 }
 
 export interface ConnectionManager {
@@ -67,19 +69,24 @@ export interface ConnectionDeps {
   log: { warn(message: string): void; info?(message: string): void };
   /** Fired when a server says its tool list changed. */
   onToolsChanged(serverId: string): void;
+  onConnectionClosed?(): void;
   fetch?: typeof fetch;
   now?: () => number;
 }
 
-const CLIENT_INFO = { name: "bb-mcp-hub", version: "0.2.0" };
+const CLIENT_INFO = { name: "bb-mcp-hub", version: "0.2.1" };
+const CONNECT_TIMEOUT_MS = 15_000;
+const DISCOVERY_TIMEOUT_MS = 25_000;
+const MAX_TOOL_PAGES = 128;
 
-function errorMessage(error: unknown): string {
-  if (error instanceof Error) {
-    const cause = (error as { cause?: unknown }).cause;
-    if (cause instanceof Error && cause.message) return `${error.message}: ${cause.message}`;
-    return error.message;
+export function describeConnectionError(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  if (/Redirect to https?:\/\/[^\s]*\/cdn-cgi\/access\/login/i.test(message)) {
+    return "Cloudflare Access requires sign-in. Check the server's Service Auth policy and request headers.";
   }
-  return String(error);
+  return message.replace(/https?:\/\/[^\s"'<>]+/g, (url) => {
+    try { return new URL(url).origin; } catch { return "[URL]"; }
+  });
 }
 
 /** A JSON-RPC error the server chose to send, as opposed to a dead pipe. */
@@ -103,7 +110,7 @@ export function toolFromWire(tool: Tool): DiscoveredTool {
 export function createConnectionManager(deps: ConnectionDeps): ConnectionManager {
   const now = deps.now ?? Date.now;
   const connections = new Map<string, McpConnection>();
-  const pending = new Map<string, Promise<McpConnection>>();
+  const pending = new Map<string, { controller: AbortController; attempt: Promise<McpConnection> }>();
   const statuses = new Map<string, ServerStatus>();
 
   function statusOf(serverId: string): ServerStatus {
@@ -147,6 +154,7 @@ export function createConnectionManager(deps: ConnectionDeps): ConnectionManager
   async function open(
     server: ServerRecord,
     protocol: "stdio" | "http" | "sse",
+    signal: AbortSignal,
     authProvider?: OAuthClientProvider,
   ): Promise<McpConnection> {
     const secrets = deps.secrets.get(server.id);
@@ -164,11 +172,10 @@ export function createConnectionManager(deps: ConnectionDeps): ConnectionManager
     const client = new Client(CLIENT_INFO, { capabilities: {} });
     let closed = false;
 
-    client.setNotificationHandler(ToolListChangedNotificationSchema, () => {
-      deps.onToolsChanged(server.id);
-    });
-
     const connection: McpConnection = { server, client, transport, protocol };
+    client.setNotificationHandler(ToolListChangedNotificationSchema, () => {
+      if (connections.get(server.id) === connection) deps.onToolsChanged(server.id);
+    });
 
     transport.onclose = () => {
       if (closed) return;
@@ -179,19 +186,25 @@ export function createConnectionManager(deps: ConnectionDeps): ConnectionManager
         state: "failed",
         error: `${server.name} closed the connection`,
       });
+      deps.onConnectionClosed?.();
     };
 
+    let closing: Promise<void> | undefined;
+    function closeTransport(): Promise<void> {
+      return closing ??= transport.close().catch(() => undefined);
+    }
+    const abort = () => { void closeTransport(); };
+    signal.addEventListener("abort", abort, { once: true });
     try {
-      await client.connect(transport);
+      signal.throwIfAborted();
+      await client.connect(transport, { signal });
+      signal.throwIfAborted();
     } catch (error) {
       closed = true;
-      connections.delete(server.id);
-      try {
-        await transport.close();
-      } catch {
-        // Already gone; the original error is the one worth reporting.
-      }
+      await closeTransport();
       throw error;
+    } finally {
+      signal.removeEventListener("abort", abort);
     }
 
     closed = false;
@@ -200,26 +213,28 @@ export function createConnectionManager(deps: ConnectionDeps): ConnectionManager
     setStatus(server.id, {
       state: "ready",
       protocol,
-      error: null,
       authorizationUrl: null,
-      lastSeenAt: now(),
       toolCount: existingTools,
     });
     return connection;
   }
 
-  async function connect(server: ServerRecord, options: ConnectOptions = {}): Promise<McpConnection> {
+  async function connect(server: ServerRecord, signal: AbortSignal, options: ConnectOptions): Promise<McpConnection> {
     setStatus(server.id, { state: "connecting", error: null });
     const provider = oauthProviderFor(server, options.origin);
 
     if (server.transport === "stdio") {
-      return open(server, "stdio");
+      return open(server, "stdio", AbortSignal.any([signal, AbortSignal.timeout(CONNECT_TIMEOUT_MS)]));
     }
 
     try {
-      return await open(server, "http", provider);
+      return await open(server, "http", AbortSignal.any([signal, AbortSignal.timeout(CONNECT_TIMEOUT_MS)]), provider);
     } catch (error) {
-      if (error instanceof UnauthorizedError) {
+      signal.throwIfAborted();
+      const failure = describeHttpFailure(error);
+      const display = describeConnectionError(failure);
+      if (display.startsWith("Cloudflare Access")) throw new Error(display);
+      if (error instanceof UnauthorizedError || (error instanceof StreamableHTTPError && [401, 403].includes(error.code ?? 0))) {
         throw Object.assign(new Error("Sign in required"), {
           name: "NeedsAuthorizationError",
           authorizationUrl: provider?.authorizationUrl ?? null,
@@ -229,15 +244,16 @@ export function createConnectionManager(deps: ConnectionDeps): ConnectionManager
       // only speaks SSE. One fallback, then report the streamable error,
       // which is the one about the protocol the user's server claims.
       try {
-        return await open(server, "sse", provider);
+        return await open(server, "sse", AbortSignal.any([signal, AbortSignal.timeout(CONNECT_TIMEOUT_MS)]), provider);
       } catch (fallbackError) {
+        signal.throwIfAborted();
         if (fallbackError instanceof UnauthorizedError) {
           throw Object.assign(new Error("Sign in required"), {
             name: "NeedsAuthorizationError",
             authorizationUrl: provider?.authorizationUrl ?? null,
           });
         }
-        throw Object.assign(new Error(describeHttpFailure(error)), {
+        throw Object.assign(new Error(display), {
           name: "ConnectionFailedError",
           stderr: deps.stdio.stderrTail(server.id),
         });
@@ -249,15 +265,12 @@ export function createConnectionManager(deps: ConnectionDeps): ConnectionManager
     const existing = connections.get(server.id);
     if (existing) return Promise.resolve(existing);
     const inFlight = pending.get(server.id);
-    if (inFlight) return inFlight;
+    if (inFlight) return inFlight.attempt;
 
-    const attempt = connect(server, options)
-      .then((connection) => {
-        pending.delete(server.id);
-        return connection;
-      })
+    const controller = new AbortController();
+    const attempt = connect(server, controller.signal, options)
       .catch((error: unknown) => {
-        pending.delete(server.id);
+        if (controller.signal.aborted) throw error;
         const name = (error as { name?: string }).name;
         if (name === "NeedsAuthorizationError") {
           setStatus(server.id, {
@@ -266,26 +279,62 @@ export function createConnectionManager(deps: ConnectionDeps): ConnectionManager
             authorizationUrl: (error as { authorizationUrl?: string | null }).authorizationUrl ?? null,
           });
         } else {
-          setStatus(server.id, { state: "failed", error: errorMessage(error) });
+          setStatus(server.id, { state: "failed", error: describeConnectionError(error) });
         }
-        throw error;
+        if (name === "NeedsAuthorizationError") throw error;
+        throw new Error(describeConnectionError(error), { cause: error });
+      })
+      .finally(() => {
+        if (pending.get(server.id)?.controller === controller) pending.delete(server.id);
       });
-    pending.set(server.id, attempt);
+    pending.set(server.id, { controller, attempt });
     return attempt;
   }
 
   async function discover(server: ServerRecord, options: ConnectOptions = {}): Promise<DiscoveredTool[]> {
-    const connection = await ensure(server, options);
-    const tools: DiscoveredTool[] = [];
-    let cursor: string | undefined;
-    do {
-      const page = await connection.client.listTools(cursor ? { cursor } : undefined);
-      for (const tool of page.tools) tools.push(toolFromWire(tool));
-      cursor = page.nextCursor;
-    } while (cursor);
-
-    setStatus(server.id, { toolCount: tools.length, lastSeenAt: now(), state: "ready", error: null });
-    return tools;
+    options.signal?.throwIfAborted();
+    let connection = await ensure(server, options);
+    const deadline = AbortSignal.timeout(DISCOVERY_TIMEOUT_MS);
+    const signal = options.signal ? AbortSignal.any([deadline, options.signal]) : deadline;
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        const tools: DiscoveredTool[] = [];
+        const cursors = new Set<string>();
+        let cursor: string | undefined;
+        do {
+          const page = await connection.client.listTools(cursor === undefined ? undefined : { cursor }, { signal });
+          for (const tool of page.tools) tools.push(toolFromWire(tool));
+          cursor = page.nextCursor;
+          if (cursor !== undefined) {
+            if (cursors.size + 1 >= MAX_TOOL_PAGES || cursors.has(cursor)) {
+              throw new Error("The MCP server returned an incomplete or looping tool list.");
+            }
+            cursors.add(cursor);
+          }
+        } while (cursor !== undefined);
+        if (connections.get(server.id) !== connection) throw new Error("The MCP connection changed during discovery.");
+        setStatus(server.id, { toolCount: tools.length, lastSeenAt: now(), state: "ready", error: null });
+        return tools;
+      } catch (error) {
+        options.signal?.throwIfAborted();
+        if (connections.get(server.id) !== connection) throw new Error(describeConnectionError(error));
+        const expired = error instanceof StreamableHTTPError && error.code === 404
+          && connection.transport instanceof StreamableHTTPClientTransport && Boolean(connection.transport.sessionId);
+        if (expired && attempt === 0 && !signal.aborted) {
+          await close(server.id);
+          options.signal?.throwIfAborted();
+          connection = await ensure(server, options);
+          continue;
+        }
+        const message = describeConnectionError(error);
+        if (error instanceof UnauthorizedError || (error instanceof StreamableHTTPError && [401, 403].includes(error.code ?? 0))) {
+          await markNeedsAuth(server.id, message);
+        } else {
+          setStatus(server.id, { state: "failed", error: message });
+        }
+        throw new Error(message);
+      }
+    }
   }
 
   async function finishAuth(server: ServerRecord, code: string, origin?: string): Promise<void> {
@@ -306,8 +355,12 @@ export function createConnectionManager(deps: ConnectionDeps): ConnectionManager
   }
 
   async function close(serverId: string): Promise<void> {
+    const inFlight = pending.get(serverId);
+    pending.delete(serverId);
+    inFlight?.controller.abort();
     const connection = connections.get(serverId);
     connections.delete(serverId);
+    setStatus(serverId, { state: "idle", protocol: null, error: null, authorizationUrl: null });
     if (!connection) return;
     try {
       await connection.transport.close();
@@ -317,12 +370,13 @@ export function createConnectionManager(deps: ConnectionDeps): ConnectionManager
   }
 
   async function closeAll(): Promise<void> {
-    await Promise.all([...connections.keys()].map((serverId) => close(serverId)));
+    await Promise.all([...new Set([...connections.keys(), ...pending.keys()])].map((serverId) => close(serverId)));
   }
 
   async function markNeedsAuth(serverId: string, message: string): Promise<void> {
+    const { authorizationUrl } = statusOf(serverId);
     await close(serverId);
-    setStatus(serverId, { state: "needs-auth", error: message, toolCount: null });
+    setStatus(serverId, { state: "needs-auth", error: message, authorizationUrl, toolCount: null });
   }
 
   return {

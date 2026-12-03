@@ -1,7 +1,5 @@
-// One server, opened: what it is, whether it works, every tool with a switch,
-// and the calls it has answered. This is where the density lives, because it
-// is opened deliberately - the list itself is one line per server.
 import { useCallback, useEffect, useState } from "react";
+import { experimental_Icon as Icon } from "@get-bb/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -10,10 +8,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import type { CallView, ServerView, ToolProblem, ToolView } from "../../contract.js";
 import { errorText } from "./data.js";
 import { useApi } from "./rpc.js";
+import { ServerStatus, serverTarget } from "./server-status.js";
 
 function timeAgo(at: number): string {
   const seconds = Math.max(0, Math.round((Date.now() - at) / 1000));
@@ -39,16 +39,21 @@ export function ServerDetail(props: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
+  const [view, setView] = useState<"tools" | "calls">("tools");
+  const [search, setSearch] = useState("");
+  const [showRemoved, setShowRemoved] = useState(false);
+  const [callsError, setCallsError] = useState<string | null>(null);
 
   const server = props.server;
   const serverId = server?.id ?? null;
 
   const loadCalls = useCallback(async () => {
     if (!serverId) return;
+    setCallsError(null);
     try {
       setCalls((await rpc.calls({ serverId, limit: 20 })).calls);
-    } catch {
-      setCalls([]);
+    } catch (caught) {
+      setCallsError(errorText(caught));
     }
   }, [rpc, serverId]);
 
@@ -73,46 +78,65 @@ export function ServerDetail(props: {
   }
 
   const tools = props.tools.filter((tool) => tool.serverId === server.id);
+  const currentCount = tools.filter((tool) => !tool.missing).length;
+  const removedCount = tools.length - currentCount;
+  const query = search.trim().toLowerCase();
+  const visibleTools = tools.filter((tool) => (showRemoved || !tool.missing)
+    && (!query || [tool.upstreamName, tool.title, tool.description].some((value) => value?.toLowerCase().includes(query))));
+  const authLabel = { oauth: "OAuth", bearer: "Bearer token", headers: "Custom headers", none: "No authentication" }[server.auth];
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open) props.onClose(); }}>
-      <DialogContent className="max-h-[88vh] overflow-y-auto sm:max-w-xl">
+      <DialogContent className="max-h-[88dvh] overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <span
-              className={`size-2 rounded-full ${
-                server.state === "ready"
-                  ? "bg-emerald-500"
-                  : server.state === "needs-auth" || server.state === "failed"
-                    ? "bg-amber-500"
-                    : "bg-muted-foreground/40"
-              }`}
-            />
+          <DialogTitle className="flex items-center gap-2 break-words">
+            <Icon name="mcp-hub/mcp" className="size-5 shrink-0" aria-hidden />
             {server.name}
           </DialogTitle>
-          <DialogDescription className="break-all font-mono text-[11px]">
-            {server.transport === "stdio"
-              ? [server.command, ...server.args].filter(Boolean).join(" ")
-              : server.url}
-          </DialogDescription>
+          <DialogDescription className="break-all font-mono text-xs">{serverTarget(server)}</DialogDescription>
         </DialogHeader>
 
         <div className="space-y-4">
+          <dl className="grid grid-cols-2 gap-3 rounded-lg border bg-muted/25 p-3 text-xs sm:grid-cols-3">
+            <div>
+              <dt className="mb-1 text-muted-foreground">Connection</dt>
+              <dd><ServerStatus server={server} /></dd>
+            </div>
+            <div>
+              <dt className="mb-1 text-muted-foreground">Authentication</dt>
+              <dd className="font-medium">{authLabel}</dd>
+            </div>
+            <div>
+              <dt className="mb-1 text-muted-foreground">Last successful refresh</dt>
+              <dd className="font-medium">{server.lastSeenAt ? timeAgo(server.lastSeenAt) : "—"}</dd>
+            </div>
+          </dl>
           <div className="flex flex-wrap gap-1.5">
             <Button
               size="sm"
-              variant="outline"
-              disabled={busy}
+              variant={server.state === "ready" ? "outline" : "default"}
+              disabled={busy || server.refreshing || !server.enabled}
               onClick={() =>
-                void act(() => rpc.serverConnect({ id: server.id, origin: window.location.origin }))
+                void act(async () => {
+                  const result = await rpc.serverConnect({ id: server.id, origin: window.location.origin });
+                  if (result.error && !result.authorizationUrl) throw new Error(result.error);
+                })
               }
             >
-              {server.state === "ready" ? "Reconnect" : "Connect"}
+              {server.state === "needs-auth" ? "Sign in" : server.state === "ready" ? "Reconnect" : "Connect"}
             </Button>
             <Button
               size="sm"
               variant="outline"
-              disabled={busy || tools.length === 0}
+              disabled={busy || server.refreshing || !server.enabled}
+              onClick={() => void act(() => rpc.refreshTools({ id: server.id, origin: window.location.origin }))}
+            >
+              {server.refreshing ? "Refreshing…" : "Refresh tools"}
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy || currentCount === 0 || !server.enabled}
               onClick={() => props.onTest(null)}
             >
               Test
@@ -153,31 +177,43 @@ export function ServerDetail(props: {
             </div>
           ) : null}
 
-          <p className="text-[11px] text-muted-foreground">
-            {server.auth === "oauth"
-              ? "OAuth"
-              : server.auth === "bearer"
-                ? "Bearer token"
-                : server.auth === "headers"
-                  ? "Custom headers"
-                  : "No authentication"}
-            {server.lastSeenAt ? `, last seen ${timeAgo(server.lastSeenAt)}` : ""}
-          </p>
+          {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
 
-          {error ? <p className="text-xs text-destructive">{error}</p> : null}
+          <div role="group" aria-label="Server details" className="flex items-center gap-2 border-b pb-2">
+            <Button size="sm" variant="ghost" aria-pressed={view === "tools"} onClick={() => setView("tools")}>
+              Tools <span className="tabular-nums text-muted-foreground">{currentCount}</span>
+            </Button>
+            <Button size="sm" variant="ghost" aria-pressed={view === "calls"} onClick={() => setView("calls")}>
+              Recent calls
+            </Button>
+          </div>
 
-          <div className="space-y-1">
-            {tools.length === 0 ? (
-              <p className="text-xs text-muted-foreground">No tools yet. Press Connect.</p>
-            ) : null}
-            {tools.map((tool) => {
+          {view === "tools" && <div className="space-y-2">
+            {(tools.length > 4 || removedCount > 0) && (
+              <div className="flex flex-wrap items-center gap-2">
+                <Input aria-label="Search tools" placeholder="Search tools" value={search}
+                  onChange={(event) => setSearch(event.target.value)} className="min-w-36 flex-1" />
+                {removedCount > 0 && (
+                  <label className="flex items-center gap-2 px-1 text-xs text-muted-foreground">
+                    <input type="checkbox" checked={showRemoved} onChange={(event) => setShowRemoved(event.target.checked)} />
+                    Show removed ({removedCount})
+                  </label>
+                )}
+              </div>
+            )}
+            {visibleTools.length === 0 && (
+              <p className="rounded-lg border border-dashed px-3 py-4 text-sm text-muted-foreground">
+                {currentCount > 0 ? "No tools match your search." : "No tools discovered."}
+              </p>
+            )}
+            {visibleTools.map((tool) => {
               const problem = props.problems.find((entry) => entry.name === tool.name)?.reason ?? tool.problem;
               return (
                 <div key={tool.name} className="rounded-md border">
                   <div className="flex items-center gap-2 px-2.5 py-1.5">
                     <Switch
                       checked={tool.enabled}
-                      disabled={problem !== null}
+                      disabled={busy || tool.missing || problem !== null}
                       onCheckedChange={(checked) =>
                         void act(() => rpc.toolEnabled({ names: [tool.name], enabled: checked }))
                       }
@@ -186,6 +222,7 @@ export function ServerDetail(props: {
                     <button
                       type="button"
                       className="min-w-0 flex-1 text-left"
+                      aria-expanded={expanded === tool.name}
                       onClick={() => setExpanded(expanded === tool.name ? null : tool.name)}
                     >
                       <span className="block truncate font-mono text-xs">{tool.upstreamName}</span>
@@ -194,15 +231,16 @@ export function ServerDetail(props: {
                       </span>
                     </button>
                     {tool.missing ? (
-                      <span className="shrink-0 text-[10px] text-amber-600">gone</span>
+                      <span className="shrink-0 text-[10px] text-amber-600">Removed</span>
                     ) : null}
                     <Button
                       size="sm"
                       variant="ghost"
                       className="h-6 shrink-0 px-1.5 text-[11px]"
+                      disabled={busy || tool.missing || problem !== null || !server.enabled}
                       onClick={() => props.onTest(tool.name)}
                     >
-                      Run
+                      Test
                     </Button>
                   </div>
                   {expanded === tool.name ? (
@@ -218,15 +256,16 @@ export function ServerDetail(props: {
                 </div>
               );
             })}
-          </div>
+          </div>}
 
-          <div className="space-y-1">
+          {view === "calls" && <div className="space-y-2">
             <div className="flex items-center justify-between">
-              <p className="text-xs font-medium text-muted-foreground">Recent calls</p>
+              <p className="text-xs text-muted-foreground">Last 20 calls</p>
               <Button size="sm" variant="ghost" className="h-6 px-1.5 text-[11px]" onClick={() => void loadCalls()}>
                 Refresh
               </Button>
             </div>
+            {callsError && <p role="alert" className="text-sm text-destructive">{callsError}</p>}
             {calls.length === 0 ? (
               <p className="text-xs text-muted-foreground">No calls yet.</p>
             ) : (
@@ -244,7 +283,7 @@ export function ServerDetail(props: {
                 ))}
               </div>
             )}
-          </div>
+          </div>}
         </div>
       </DialogContent>
     </Dialog>

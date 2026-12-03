@@ -18,7 +18,7 @@ export default definePluginApp((app) => {
   app.slots.navPanel({
     id: "mcp-hub",
     title: "MCP",
-    icon: "PlugSocket",
+    icon: "mcp-hub/mcp",
     path: "mcp-hub",
     component: McpPanel,
   });
@@ -29,6 +29,12 @@ export default definePluginApp((app) => {
     // offered there.
     scopes: ["thread", "new-thread"],
     actions: [{ id: "mcp", component: McpComposerAction }],
+    plusMenu: [{
+      id: "mcp-servers",
+      label: "MCP servers",
+      description: "Refresh and manage MCP servers",
+      run: ({ composer }) => { composer.experimental_openPopup(MCP_POPUP_ID); },
+    }],
     experimental_popups: [{ id: MCP_POPUP_ID, label: "MCP tools", component: McpComposerPopup }],
   });
 });

@@ -62,6 +62,7 @@ export const serverViewSchema = z.object({
   /** The URI a stored client was registered with, when it differs. */
   registeredRedirectUri: z.string().nullable(),
   state: connectionStateSchema,
+  refreshing: z.boolean(),
   protocol: z.enum(["stdio", "http", "sse"]).nullable(),
   toolCount: z.number().nullable(),
   error: z.string().nullable(),
@@ -179,6 +180,11 @@ export const contract = defineRpcContract({
       tools: z.number(),
       error: z.string().nullable(),
     }),
+  },
+
+  refresh_tools: {
+    input: z.object({ id: z.string().optional(), origin: z.string().optional() }),
+    output: z.object({ servers: z.number(), tools: z.number(), failed: z.number() }),
   },
 
   /** Which server a callback's `state` belongs to, so the code is not offered

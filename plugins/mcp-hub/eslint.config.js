@@ -15,7 +15,6 @@ export default tseslint.config(
       "**/.worktrees/**",
       "**/dist/**",
       "**/node_modules/**",
-      "**/coverage/**",
       "components/**",
       "lib/**",
     ],
@@ -35,10 +34,5 @@ export default tseslint.config(
       ],
       "no-console": "error",
     },
-  },
-  {
-    // Test fixtures are standalone MCP servers run by node, not plugin code.
-    files: ["tests/fixtures/**/*.mjs"],
-    rules: { "no-console": "off" },
   },
 );

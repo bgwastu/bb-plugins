@@ -35,20 +35,30 @@ export function useSnapshot(): {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const inFlight = useRef(false);
+  const inFlight = useRef<Promise<void> | null>(null);
+  const queued = useRef(false);
 
-  const refresh = useCallback(async () => {
-    if (inFlight.current) return;
-    inFlight.current = true;
-    try {
-      setSnapshot(await rpc.snapshot({ origin: currentOrigin() }));
-      setError(null);
-    } catch (caught) {
-      setError(errorText(caught));
-    } finally {
-      inFlight.current = false;
-      setLoading(false);
+  const refresh = useCallback(() => {
+    if (inFlight.current) {
+      queued.current = true;
+      return inFlight.current;
     }
+    const task = (async () => {
+      do {
+        queued.current = false;
+        try {
+          setSnapshot(await rpc.snapshot({ origin: currentOrigin() }));
+          setError(null);
+        } catch (caught) {
+          setError(errorText(caught));
+        } finally {
+          setLoading(false);
+        }
+      } while (queued.current);
+      inFlight.current = null;
+    })();
+    inFlight.current = task;
+    return task;
   }, [rpc]);
 
   useEffect(() => {
@@ -69,7 +79,7 @@ export function useSnapshot(): {
   // A server that is connecting finishes without publishing until it is done,
   // so this keeps the dots honest while the signal is quiet.
   useEffect(() => {
-    const busy = snapshot?.servers.some((server) => server.state === "connecting") ?? false;
+    const busy = snapshot?.servers.some((server) => server.refreshing || server.state === "connecting") ?? false;
     if (!busy) return;
     const timer = setInterval(() => void refresh(), 1500);
     return () => clearInterval(timer);

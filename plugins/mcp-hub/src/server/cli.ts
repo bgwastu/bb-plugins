@@ -42,11 +42,12 @@ export function registerCli(bb: BbPluginApi, deps: CliDeps): void {
         const status = deps.connections.status(server.id);
         const tools = deps.store.listTools(server.id).filter((tool) => !tool.missing);
         const enabledTools = tools.filter((tool) => tool.enabled && server.enabled);
-        const target = server.transport === "stdio" ? (server.command ?? "") : (server.url ?? "");
+        const target = server.transport === "stdio" ? (server.command ?? "") : new URL(server.url ?? "http://localhost").origin;
         lines.push(
           `${server.id}  ${stateWord(status.state)}  ${enabledTools.length}/${tools.length} tools  ${target}`,
         );
         if (status.error) lines.push(`  error: ${status.error}`);
+        if (server.lastSeenAt) lines.push(`  last refreshed: ${new Date(server.lastSeenAt).toISOString()}`);
         if (server.enabled === false) lines.push("  turned off in the MCP settings");
         if (options.tools) {
           for (const tool of tools) {
@@ -60,7 +61,7 @@ export function registerCli(bb: BbPluginApi, deps: CliDeps): void {
   });
 
   const sync = cliCommand({
-    summary: "Reconnect and reread one server's tool list",
+    summary: "Refresh one server's tool list",
     positionals: [{ name: "server", description: "Server id", required: true }],
     run: async ({ positionals }) => {
       try {

@@ -26,6 +26,7 @@ export function resolveSelection(
   store: Store,
   registered: ReadonlySet<string> | null = null,
   limit: number = TOOL_LIMIT,
+  toolProblem?: (name: string) => string | null,
 ): Selection {
   const servers = store.listServers().filter((server) => server.enabled);
   const tools: SelectedTool[] = [];
@@ -38,6 +39,7 @@ export function resolveSelection(
       // rejects the plugin's whole selection, which would leave the thread
       // with no MCP tools at all.
       if (registered !== null && !registered.has(tool.name)) continue;
+      if (toolProblem?.(tool.name)) continue;
       offered += 1;
       if (tools.length < limit) tools.push({ server, tool });
     }
