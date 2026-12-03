@@ -80,7 +80,7 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
     stdio,
     log,
     onToolsChanged: scheduleSync,
-    onConnectionClosed: () => publish(),
+    onConnectionLost: () => publish(),
   });
 
   // Late-bound so the tool wrapper can call the hub, and the hub can ask the
@@ -129,7 +129,7 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
 
   bb.agents.configure(() => {
     try {
-      const selection = resolveSelection(store, surfaces.names(), undefined, surfaces.problem);
+      const selection = resolveSelection(store, connections, surfaces.names(), surfaces.problem);
 
       const notes: string[] = [];
       if (selection.truncated) {
@@ -143,7 +143,7 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
         .filter((server) => server.enabled && connections.status(server.id).state === "needs-auth");
       if (broken.length > 0) {
         notes.push(
-          `These MCP servers need a sign-in and their tools will fail until they are reconnected in the MCP settings: ${broken
+          `These MCP servers need a sign-in before their tools can be offered to a session: ${broken
             .map((server) => server.name)
             .join(", ")}.`,
         );
@@ -171,7 +171,7 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
   registerRpc(bb, readyHub);
   registerProviderEnv(bb);
   registerCli(bb, { store, connections, hub: readyHub });
-  registerServices(bb, { store, connections, hub: readyHub, log });
+  registerServices(bb, { hub: readyHub, log });
 
   // `bb.status` reaches `bb plugin list` and the BB UI without the panel being
   // open - which is the only way a dead grant is visible to someone who is not

@@ -145,6 +145,7 @@ export const toolResultSchema = z.object({
 export type ToolResult = z.infer<typeof toolResultSchema>;
 
 const empty = z.object({});
+const restartResultSchema = z.object({ restarted: z.boolean(), deferred: z.boolean() });
 
 export const contract = defineRpcContract({
   snapshot: {
@@ -168,8 +169,8 @@ export const contract = defineRpcContract({
   },
 
   server_enabled: {
-    input: z.object({ id: z.string(), enabled: z.boolean() }),
-    output: empty,
+    input: z.object({ id: z.string(), enabled: z.boolean(), threadId: z.string().optional() }),
+    output: z.object({ application: restartResultSchema.optional() }),
   },
 
   server_connect: {
@@ -223,7 +224,7 @@ export const contract = defineRpcContract({
    */
   restart_thread: {
     input: z.object({ threadId: z.string(), interrupt: z.boolean() }),
-    output: z.object({ restarted: z.boolean(), deferred: z.boolean() }),
+    output: restartResultSchema,
   },
 });
 

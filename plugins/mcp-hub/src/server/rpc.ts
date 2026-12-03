@@ -13,8 +13,9 @@ export function registerRpc(bb: BbPluginApi, hub: Hub): void {
     server_update: (input) => hub.updateServer(input, input.origin),
     server_remove: (input) => hub.removeServer(input.id).then(() => ({})),
     server_enabled: async (input) => {
-      await hub.setServerEnabled(input.id, input.enabled);
-      return {};
+      await hub.setServerEnabled(input.id, input.enabled, input.threadId !== undefined);
+      if (!input.threadId) return {};
+      return { application: await hub.restartThread(input.threadId, false) };
     },
 
     server_connect: (input) => hub.connect(input.id, input.origin),

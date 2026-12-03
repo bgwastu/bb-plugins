@@ -15,7 +15,7 @@ export function useApi() {
       serverUpdate: (input: Parameters<typeof rpc.call<"server_update">>[1]) =>
         rpc.call("server_update", input),
       serverRemove: (input: { id: string }) => rpc.call("server_remove", input),
-      serverEnabled: (input: { id: string; enabled: boolean }) => rpc.call("server_enabled", input),
+      serverEnabled: (input: Parameters<typeof rpc.call<"server_enabled">>[1]) => rpc.call("server_enabled", input),
       serverConnect: (input: { id: string; origin?: string }) => rpc.call("server_connect", input),
       refreshTools: (input: { id?: string; origin?: string }) => rpc.call("refresh_tools", input),
       oauthResolve: (input: { state: string }) => rpc.call("oauth_resolve", input),

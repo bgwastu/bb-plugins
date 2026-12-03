@@ -86,8 +86,15 @@ export function registerCli(bb: BbPluginApi, deps: CliDeps): void {
       const server = deps.store.getServer(positionals.server);
       if (!server) return { exitCode: 1, stderr: `No server "${positionals.server}".\n` };
       try {
-        const tools = await deps.connections.discover(server);
-        const names = tools.map((tool) => `  ${tool.name}`).join("\n");
+        // Enabled servers use the same discovery and catalog update as the UI.
+        // A diagnostic for an off server must leave its connection closed.
+        const tools = server.enabled
+          ? await deps.hub.syncById(server.id).then(() =>
+              deps.store.listTools(server.id).filter((tool) => !tool.missing).map((tool) => tool.upstreamName),
+            )
+          : await deps.connections.discover(server).then(({ tools }) => tools.map((tool) => tool.name));
+        if (!server.enabled && !deps.store.getServer(server.id)?.enabled) await deps.connections.close(server.id);
+        const names = tools.map((name) => `  ${name}`).join("\n");
         return { exitCode: 0, stdout: `connected: ${tools.length} tools\n${names}\n` };
       } catch (error) {
         const status = deps.connections.status(server.id);

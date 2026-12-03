@@ -23,37 +23,55 @@ export interface Restarter {
 
 export function createRestarter(bb: BbPluginApi): Restarter {
   const waiting = new Set<string>();
+  const applying = new Map<string, ReturnType<Restarter["apply"]>>();
 
-  bb.events.on("thread.idle", ({ thread }) => {
-    if (!waiting.has(thread.id)) return;
-    waiting.delete(thread.id);
-    void bb.sdk.threads.stop({ threadId: thread.id }).catch(() => undefined);
-  });
-
-  return {
-    async apply(threadId, interrupt) {
-      let busy = false;
+  function apply(threadId: string, interrupt: boolean): ReturnType<Restarter["apply"]> {
+    const current = applying.get(threadId);
+    if (current) {
+      return interrupt
+        ? current.then((result) => result.deferred ? apply(threadId, true) : result)
+        : current;
+    }
+    // Arm before reading status so a turn that finishes during the read can
+    // trigger a recheck even if the returned status still says it is busy.
+    if (!interrupt) waiting.add(threadId);
+    const result = Promise.resolve().then(async () => {
       try {
-        const thread = await bb.sdk.threads.get({ threadId });
-        const status = (thread as { status?: string }).status;
-        busy = status === "active" || status === "starting" || status === "stopping" || status === "pending";
+        if (!interrupt) {
+          const { status } = await bb.sdk.threads.get({ threadId });
+          if (status !== "idle" && status !== "error") {
+            return { restarted: false, deferred: true };
+          }
+        }
+        waiting.delete(threadId);
+        const stopped = await bb.sdk.threads.stop({ threadId });
+        return { restarted: stopped.progress === "complete", deferred: false };
       } catch {
-        // An unknown thread cannot be restarted, and nothing depends on it.
+        waiting.delete(threadId);
         return { restarted: false, deferred: false };
       }
-      if (busy && !interrupt) {
-        waiting.add(threadId);
-        return { restarted: false, deferred: true };
+    }).finally(() => applying.delete(threadId));
+    applying.set(threadId, result);
+    return result;
+  }
+
+  function settled({ thread }: { thread: { id: string } }): void {
+    const threadId = thread.id;
+    if (!waiting.has(threadId)) return;
+    void Promise.resolve(applying.get(threadId)).then(async () => {
+      if (!waiting.has(threadId)) return;
+      const result = await apply(threadId, false);
+      if (!result.restarted && !result.deferred) {
+        bb.log.warn(`Could not apply the MCP tool changes to thread "${threadId}".`);
       }
-      waiting.delete(threadId);
-      try {
-        await bb.sdk.threads.stop({ threadId });
-      } catch {
-        return { restarted: false, deferred: false };
-      }
-      return { restarted: true, deferred: false };
-    },
-  };
+    });
+  }
+
+  bb.events.on("thread.idle", settled);
+  bb.events.on("thread.failed", settled);
+  bb.events.on("thread.deleted", ({ thread }) => { waiting.delete(thread.id); });
+  bb.events.on("thread.archived", ({ thread }) => { waiting.delete(thread.id); });
+  return { apply };
 }
 
 export interface HubDeps {
@@ -77,7 +95,7 @@ export interface Hub {
   createServer(input: ServerInput, origin?: string): Promise<{ id: string; authorizationUrl: string | null; error: string | null }>;
   updateServer(input: ServerInput, origin?: string): Promise<{ id: string; authorizationUrl: string | null; error: string | null }>;
   removeServer(id: string): Promise<void>;
-  setServerEnabled(id: string, enabled: boolean): Promise<void>;
+  setServerEnabled(id: string, enabled: boolean, waitForRefresh?: boolean): Promise<void>;
   sync(server: ServerRecord, origin?: string, fromNotification?: boolean): Promise<SyncResult>;
   syncById(id: string, origin?: string): Promise<SyncResult>;
   syncAll(origin?: string): Promise<{ servers: number; tools: number; failed: number }>;
@@ -175,7 +193,7 @@ export function createHub(bb: BbPluginApi, deps: HubDeps): Hub {
   }
 
   function snapshot(origin?: string): Snapshot {
-    const selection = resolveSelection(store, deps.registered(), undefined, deps.toolProblem);
+    const selection = resolveSelection(store, connections, deps.registered(), deps.toolProblem);
     return {
       servers: store.listServers().map((server) => serverView(server, origin)),
       tools: store.listTools().map(toolView),
@@ -242,10 +260,13 @@ export function createHub(bb: BbPluginApi, deps: HubDeps): Hub {
       if (!server?.enabled) throw new Error("Turn on this MCP server before refreshing it.");
       if (replace) await connections.close(id);
       signal.throwIfAborted();
-      const discovered = await connections.discover(server, { origin, signal });
+      const { connection, tools } = await connections.discover(server, { origin, signal });
       signal.throwIfAborted();
-      const changed = store.syncTools(id, discovered, Date.now());
-      return { tools: discovered.length, added: deps.registerTools(), changed };
+      if (connections.client(id) !== connection.client) throw new Error("The MCP connection changed during discovery.");
+      const changed = store.syncTools(id, tools, Date.now());
+      const added = deps.registerTools();
+      connections.catalogReady(connection, tools.length);
+      return { tools: tools.length, added, changed };
     }
 
     const active = refreshes.get(id);
@@ -373,18 +394,22 @@ export function createHub(bb: BbPluginApi, deps: HubDeps): Hub {
       deps.publish();
     },
 
-    async setServerEnabled(id, enabled) {
+    async setServerEnabled(id, enabled, waitForRefresh) {
       const server = store.getServer(id);
-      if (!server || server.enabled === enabled) return;
+      if (!server) throw new Error("That server no longer exists.");
+      if (server.enabled === enabled) return;
       store.setServerEnabled(id, enabled);
       if (!enabled) {
         invalidate(id);
         await connections.close(id);
       }
       deps.publish();
-      if (enabled) void refresh(id).catch((error: unknown) => {
-        deps.log.warn(`Could not refresh "${server.name}": ${String(error)}`);
-      });
+      if (enabled) {
+        const refreshed = refresh(id).catch((error: unknown) => {
+          deps.log.warn(`Could not refresh "${server.name}": ${String(error)}`);
+        });
+        if (waitForRefresh) await refreshed;
+      }
     },
 
     sync,
@@ -469,7 +494,11 @@ export function createHub(bb: BbPluginApi, deps: HubDeps): Hub {
       if (tool.missing) throw new Error(`"${request.tool}" is no longer available on "${server.name}".`);
       const schemaProblem = checkToolSchema(tool.inputSchema);
       if (schemaProblem) throw new Error(`"${request.tool}" is unavailable: ${schemaProblem}.`);
-      const outcome = await executeTool({ connections }, { server, tool, arguments: request.arguments });
+      const previousStatus = connections.status(server.id).state;
+      const outcome = await executeTool(
+        { connections, getServer: () => store.getServer(server.id) },
+        { server, tool, arguments: request.arguments },
+      );
       store.recordCall({
         at: Date.now(),
         serverId: server.id,
@@ -479,7 +508,15 @@ export function createHub(bb: BbPluginApi, deps: HubDeps): Hub {
         durationMs: outcome.durationMs,
         error: outcome.failure,
       });
-      if (outcome.needsAuth) deps.publish();
+      const status = connections.status(server.id).state;
+      if (status !== previousStatus) deps.publish();
+      if (status === "connecting" && connections.client(server.id)) {
+        // An existing session can reconnect through a call. Verify its catalog
+        // before offering tools from the replacement client to another session.
+        void refresh(server.id).catch((error: unknown) => {
+          deps.log.warn(`Could not refresh "${server.name}" after a call: ${String(error)}`);
+        });
+      }
       return outcome;
     },
 

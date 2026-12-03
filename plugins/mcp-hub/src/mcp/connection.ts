@@ -12,6 +12,7 @@ import { StreamableHTTPClientTransport, StreamableHTTPError } from "@modelcontex
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import type { OAuthClientProvider } from "@modelcontextprotocol/sdk/client/auth.js";
 import {
+  ErrorCode,
   McpError,
   ToolListChangedNotificationSchema,
   type Tool,
@@ -54,13 +55,15 @@ export interface ConnectionManager {
   client(serverId: string): Client | null;
   ensure(server: ServerRecord, options?: ConnectOptions): Promise<McpConnection>;
   /** Connects, lists the tools, and returns them as the store wants them. */
-  discover(server: ServerRecord, options?: ConnectOptions): Promise<DiscoveredTool[]>;
+  discover(server: ServerRecord, options?: ConnectOptions): Promise<{ connection: McpConnection; tools: DiscoveredTool[] }>;
+  catalogReady(connection: McpConnection, toolCount: number): void;
   /** Completes a flow with the code the browser came back with. */
   finishAuth(server: ServerRecord, code: string, origin?: string): Promise<void>;
   close(serverId: string): Promise<void>;
   closeAll(): Promise<void>;
   /** Marks a server's grant dead and forgets the live client. */
-  markNeedsAuth(serverId: string, message: string): Promise<void>;
+  markNeedsAuth(connection: McpConnection, message: string): Promise<void>;
+  markFailed(connection: McpConnection, message: string): Promise<void>;
 }
 
 export interface ConnectionDeps {
@@ -69,7 +72,7 @@ export interface ConnectionDeps {
   log: { warn(message: string): void; info?(message: string): void };
   /** Fired when a server says its tool list changed. */
   onToolsChanged(serverId: string): void;
-  onConnectionClosed?(): void;
+  onConnectionLost?(): void;
   fetch?: typeof fetch;
   now?: () => number;
 }
@@ -91,7 +94,10 @@ export function describeConnectionError(error: unknown): string {
 
 /** A JSON-RPC error the server chose to send, as opposed to a dead pipe. */
 export function isProtocolError(error: unknown): error is McpError {
-  return error instanceof McpError;
+  // The SDK also uses McpError for local transport closure and request timeouts.
+  return error instanceof McpError
+    && error.code !== ErrorCode.ConnectionClosed
+    && error.code !== ErrorCode.RequestTimeout;
 }
 
 export function toolFromWire(tool: Tool): DiscoveredTool {
@@ -179,6 +185,7 @@ export function createConnectionManager(deps: ConnectionDeps): ConnectionManager
 
     transport.onclose = () => {
       if (closed) return;
+      closed = true;
       const live = connections.get(server.id);
       if (live !== connection) return;
       connections.delete(server.id);
@@ -186,7 +193,7 @@ export function createConnectionManager(deps: ConnectionDeps): ConnectionManager
         state: "failed",
         error: `${server.name} closed the connection`,
       });
-      deps.onConnectionClosed?.();
+      deps.onConnectionLost?.();
     };
 
     let closing: Promise<void> | undefined;
@@ -199,6 +206,7 @@ export function createConnectionManager(deps: ConnectionDeps): ConnectionManager
       signal.throwIfAborted();
       await client.connect(transport, { signal });
       signal.throwIfAborted();
+      if (closed) throw new Error(`${server.name} closed the connection`);
     } catch (error) {
       closed = true;
       await closeTransport();
@@ -207,14 +215,11 @@ export function createConnectionManager(deps: ConnectionDeps): ConnectionManager
       signal.removeEventListener("abort", abort);
     }
 
-    closed = false;
     connections.set(server.id, connection);
-    const existingTools = statuses.get(server.id)?.toolCount ?? null;
     setStatus(server.id, {
-      state: "ready",
       protocol,
       authorizationUrl: null,
-      toolCount: existingTools,
+      toolCount: null,
     });
     return connection;
   }
@@ -291,7 +296,7 @@ export function createConnectionManager(deps: ConnectionDeps): ConnectionManager
     return attempt;
   }
 
-  async function discover(server: ServerRecord, options: ConnectOptions = {}): Promise<DiscoveredTool[]> {
+  async function discover(server: ServerRecord, options: ConnectOptions = {}) {
     options.signal?.throwIfAborted();
     let connection = await ensure(server, options);
     const deadline = AbortSignal.timeout(DISCOVERY_TIMEOUT_MS);
@@ -313,8 +318,7 @@ export function createConnectionManager(deps: ConnectionDeps): ConnectionManager
           }
         } while (cursor !== undefined);
         if (connections.get(server.id) !== connection) throw new Error("The MCP connection changed during discovery.");
-        setStatus(server.id, { toolCount: tools.length, lastSeenAt: now(), state: "ready", error: null });
-        return tools;
+        return { connection, tools };
       } catch (error) {
         options.signal?.throwIfAborted();
         if (connections.get(server.id) !== connection) throw new Error(describeConnectionError(error));
@@ -328,12 +332,19 @@ export function createConnectionManager(deps: ConnectionDeps): ConnectionManager
         }
         const message = describeConnectionError(error);
         if (error instanceof UnauthorizedError || (error instanceof StreamableHTTPError && [401, 403].includes(error.code ?? 0))) {
-          await markNeedsAuth(server.id, message);
+          await markNeedsAuth(connection, message);
         } else {
-          setStatus(server.id, { state: "failed", error: message });
+          await markFailed(connection, message);
         }
         throw new Error(message);
       }
+    }
+  }
+
+  function catalogReady(connection: McpConnection, toolCount: number): void {
+    const { id } = connection.server;
+    if (connections.get(id) === connection) {
+      setStatus(id, { toolCount, lastSeenAt: now(), state: "ready", error: null });
     }
   }
 
@@ -373,10 +384,22 @@ export function createConnectionManager(deps: ConnectionDeps): ConnectionManager
     await Promise.all([...new Set([...connections.keys(), ...pending.keys()])].map((serverId) => close(serverId)));
   }
 
-  async function markNeedsAuth(serverId: string, message: string): Promise<void> {
-    const { authorizationUrl } = statusOf(serverId);
-    await close(serverId);
-    setStatus(serverId, { state: "needs-auth", error: message, authorizationUrl, toolCount: null });
+  async function retire(connection: McpConnection, state: "needs-auth" | "failed", error: string): Promise<void> {
+    const { id } = connection.server;
+    // Another call or a settings change may already have replaced this client.
+    if (connections.get(id) !== connection) return;
+    connections.delete(id);
+    setStatus(id, { state, error, toolCount: null });
+    deps.onConnectionLost?.();
+    await connection.transport.close().catch(() => undefined);
+  }
+
+  function markNeedsAuth(connection: McpConnection, message: string): Promise<void> {
+    return retire(connection, "needs-auth", message);
+  }
+
+  function markFailed(connection: McpConnection, message: string): Promise<void> {
+    return retire(connection, "failed", message);
   }
 
   return {
@@ -385,9 +408,11 @@ export function createConnectionManager(deps: ConnectionDeps): ConnectionManager
     client: (serverId) => connections.get(serverId)?.client ?? null,
     ensure,
     discover,
+    catalogReady,
     finishAuth,
     close,
     closeAll,
     markNeedsAuth,
+    markFailed,
   };
 }

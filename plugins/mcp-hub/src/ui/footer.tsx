@@ -11,7 +11,7 @@ export const MCP_POPUP_ID = "servers";
 export function McpComposerAction() {
   const composer = useComposer();
   const { snapshot } = useSnapshot();
-  const enabled = snapshot?.servers.filter((server) => server.enabled).length;
+  const connected = snapshot?.servers.filter((server) => server.enabled && server.state === "ready").length;
 
   return (
     <Button
@@ -19,12 +19,12 @@ export function McpComposerAction() {
       variant="outline"
       size="sm"
       className="h-6 shrink-0 gap-1 px-1.5 focus-visible:ring-2 [&_svg]:size-3.5"
-      aria-label={enabled === undefined ? "MCP servers" : `MCP servers, ${enabled} enabled`}
+      aria-label={connected === undefined ? "MCP servers" : `MCP servers, ${connected} connected`}
       aria-haspopup="dialog"
       onClick={() => composer.experimental_openPopup(MCP_POPUP_ID)}
     >
       <Icon name="mcp-hub/mcp" className="size-3.5" aria-hidden />
-      <span aria-hidden className="tabular-nums text-muted-foreground">{enabled ?? "–"}</span>
+      <span aria-hidden className="tabular-nums text-muted-foreground">{connected ?? "–"}</span>
     </Button>
   );
 }
@@ -51,7 +51,10 @@ export function McpComposerPopup() {
     setFailure("");
     setMessage("");
     try {
-      await rpc.serverEnabled({ id, enabled });
+      const { application } = await rpc.serverEnabled({ id, enabled, threadId: threadId ?? undefined });
+      if (application?.deferred) setMessage("Applies after this turn.");
+      else if (application?.restarted) setMessage("Applies on the next message.");
+      else if (application) setFailure("Could not refresh this thread.");
     } catch (caught) {
       setFailure(errorText(caught));
     } finally {
@@ -111,11 +114,11 @@ export function McpComposerPopup() {
           >
             {snapshot && servers.length === 0 ? "Add server" : "Manage servers"}
           </Button>
-          {threadId && servers.length > 0 && (
+          {threadId && failure && (
             <Button variant="ghost" size="sm" className="h-7 px-2" disabled={applying || pending.length > 0}
               onClick={() => void apply()}
             >
-              {applying ? "Applying…" : "Apply to thread"}
+              {applying ? "Applying…" : "Retry applying"}
             </Button>
           )}
         </div>

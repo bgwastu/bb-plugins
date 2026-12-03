@@ -226,7 +226,8 @@ export function McpPanel({ subPath }: { subPath: string }) {
                           <ServerStatus server={server} />
                           {server.toolCount !== null && (
                             <span className="min-w-12 text-xs tabular-nums text-muted-foreground sm:text-right">
-                              {server.toolCount} {server.toolCount === 1 ? "tool" : "tools"}
+                              {server.toolCount} {server.state !== "ready" && server.toolCount > 0 ? "cached " : ""}
+                              {server.toolCount === 1 ? "tool" : "tools"}
                             </span>
                           )}
                         </span>

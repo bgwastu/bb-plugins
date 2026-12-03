@@ -14,7 +14,7 @@ in the same shape a native tool returns.
 by name or status, then open a server for its connection details, searchable
 tools, and recent calls.
 
-**The MCP button in the composer** shows the number of enabled servers. Open
+**The MCP button in the composer** shows the number of connected servers. Open
 it to refresh tools, see server status, or change the global switches. On
 compact composers, open **MCP servers** from the plus menu.
 
@@ -28,13 +28,14 @@ then. Within a server, individual tools have the same kind of switch.
 New tools arrive **on**. The provider cap is 256 tools per session; past it the
 selection is clamped and the page says so.
 
-Turning something **off** is immediate: the tool stays registered but refuses
-the call, so a session that already has it cannot use it. Turning something
-**on** reaches a session only when that session is built, which is why the
-popup offers **Apply to this thread**. The next message starts a session with
-the latest tool list. If a turn is in progress, the stop waits for it to end.
-Anything the agent left running in the session - a background shell, a
-sub-agent - stops with it.
+Turning something **off** blocks calls immediately, including from sessions
+that already received the tool. New sessions receive tools from enabled
+servers after BB has connected and read their catalogs. Cached tools remain
+visible in settings during a connection failure. The composer applies its
+switch changes to the current thread automatically. BB releases the session
+after any active turn finishes, so the next message uses the updated tools.
+Releasing a session also stops work that the agent left running in it, such
+as background shells or subagents.
 
 ## Errors are answers, not dead connections
 

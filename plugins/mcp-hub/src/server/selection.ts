@@ -4,6 +4,7 @@
 // popup both flip the same row. There is no per-thread layer to reconcile, so
 // a tool added or switched on later simply reaches the next session.
 import type { ServerRecord, Store, ToolRecord } from "../storage/store.js";
+import type { ConnectionManager } from "../mcp/connection.js";
 
 /** Provider sessions are capped at 256 plugin tools. */
 export const TOOL_LIMIT = 256;
@@ -14,7 +15,6 @@ export interface SelectedTool {
 }
 
 export interface Selection {
-  servers: ServerRecord[];
   /** Ordered: servers in configuration order, tools in name order. */
   tools: SelectedTool[];
   /** How many tools would have been offered before the provider cap. */
@@ -24,11 +24,13 @@ export interface Selection {
 
 export function resolveSelection(
   store: Store,
-  registered: ReadonlySet<string> | null = null,
-  limit: number = TOOL_LIMIT,
-  toolProblem?: (name: string) => string | null,
+  connections: Pick<ConnectionManager, "status">,
+  registered: ReadonlySet<string>,
+  toolProblem: (name: string) => string | null,
 ): Selection {
-  const servers = store.listServers().filter((server) => server.enabled);
+  const servers = store.listServers().filter((server) =>
+    server.enabled && connections.status(server.id).state === "ready",
+  );
   const tools: SelectedTool[] = [];
   let offered = 0;
 
@@ -38,12 +40,11 @@ export function resolveSelection(
       // A name BB refused to register cannot be selected: one unknown id
       // rejects the plugin's whole selection, which would leave the thread
       // with no MCP tools at all.
-      if (registered !== null && !registered.has(tool.name)) continue;
-      if (toolProblem?.(tool.name)) continue;
+      if (!registered.has(tool.name) || toolProblem(tool.name)) continue;
       offered += 1;
-      if (tools.length < limit) tools.push({ server, tool });
+      if (tools.length < TOOL_LIMIT) tools.push({ server, tool });
     }
   }
 
-  return { servers, tools, offered, truncated: offered > limit };
+  return { tools, offered, truncated: offered > TOOL_LIMIT };
 }

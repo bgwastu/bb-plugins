@@ -10,7 +10,7 @@ import { StreamableHTTPError } from "@modelcontextprotocol/sdk/client/streamable
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { ServerRecord, ToolRecord } from "../storage/store.js";
 import { translateResult, type TranslatedResult } from "./content.js";
-import { describeConnectionError, isProtocolError, type ConnectionManager } from "./connection.js";
+import { describeConnectionError, isProtocolError, type ConnectionManager, type McpConnection } from "./connection.js";
 import { checkArguments } from "./validate.js";
 
 export interface ExecuteOutcome {
@@ -18,12 +18,11 @@ export interface ExecuteOutcome {
   durationMs: number;
   /** Set when the call did not reach the server or the server refused it. */
   failure: string | null;
-  /** True when the grant is dead and only a new sign-in will fix it. */
-  needsAuth: boolean;
 }
 
 export interface ExecuteDeps {
   connections: ConnectionManager;
+  getServer(): ServerRecord | null;
   now?: () => number;
 }
 
@@ -34,12 +33,11 @@ function isUnauthorized(error: unknown): boolean {
   return false;
 }
 
-function failed(message: string, durationMs: number, needsAuth = false): ExecuteOutcome {
+function failed(message: string, durationMs: number): ExecuteOutcome {
   return {
     result: { content: [{ type: "text", text: message }], isError: true },
     durationMs,
     failure: message,
-    needsAuth,
   };
 }
 
@@ -55,7 +53,6 @@ export async function executeTool(
     server: ServerRecord;
     tool: ToolRecord;
     arguments: unknown;
-    origin?: string;
   },
 ): Promise<ExecuteOutcome> {
   const now = deps.now ?? Date.now;
@@ -74,68 +71,44 @@ export async function executeTool(
     return failed(`${checked.message}. The tool was not called.`, now() - started);
   }
 
-  async function send(): Promise<CallToolResult> {
-    const connection = await deps.connections.ensure(server, { origin: request.origin });
-    return (await connection.client.callTool({
-      name: tool.upstreamName,
-      arguments: checked.ok ? checked.arguments : {},
-    })) as CallToolResult;
-  }
-
-  try {
-    const raw = await send();
-    return {
-      result: translateResult(raw),
-      durationMs: now() - started,
-      failure: null,
-      needsAuth: false,
-    };
-  } catch (error) {
-    // A protocol error is the server doing its job: report it and keep the
-    // connection, because other threads may be using it this second.
-    if (isProtocolError(error)) {
-      const text = `The server refused the call: ${describeConnectionError(error)} (code ${error.code}).`;
-      return failed(text, now() - started);
+  for (let attempt = 0; ; attempt += 1) {
+    // A read can be retried after the server was switched off or edited.
+    const current = deps.getServer();
+    if (!current?.enabled) {
+      return failed(`The MCP server "${server.name}" is no longer enabled.`, now() - started);
     }
-
-    if (isUnauthorized(error)) {
-      const text = `"${server.name}" needs you to sign in again. Open the MCP settings and press Connect.`;
-      await deps.connections.markNeedsAuth(server.id, describeConnectionError(error));
-      return failed(text, now() - started, true);
-    }
-
-    // Anything else is a transport failure. Drop the dead client so the next
-    // call reconnects, and retry once - but only for a read, never for a
-    // write that may already have been applied.
-    await deps.connections.close(server.id);
-    if (!tool.readOnly) {
-      return failed(
-        `The connection to "${server.name}" failed: ${describeConnectionError(error)}. The call may or may not have run; it was not retried because it is not marked read-only.`,
-        now() - started,
-      );
-    }
-
+    let connection: McpConnection | undefined;
     try {
-      const raw = await send();
+      connection = await deps.connections.ensure(current);
+      const raw = await connection.client.callTool({
+        name: tool.upstreamName,
+        arguments: checked.arguments,
+      });
       return {
-        result: translateResult(raw),
+        result: translateResult(raw as CallToolResult),
         durationMs: now() - started,
         failure: null,
-        needsAuth: false,
       };
-    } catch (retryError) {
-      if (isUnauthorized(retryError)) {
-        await deps.connections.markNeedsAuth(server.id, describeConnectionError(retryError));
+    } catch (error) {
+      const detail = describeConnectionError(error);
+      if (isProtocolError(error)) {
+        return failed(`The server refused the call: ${detail} (code ${error.code}).`, now() - started);
+      }
+      if (isUnauthorized(error)) {
+        if (connection) await deps.connections.markNeedsAuth(connection, detail);
         return failed(
           `"${server.name}" needs you to sign in again. Open the MCP settings and press Connect.`,
           now() - started,
-          true,
         );
       }
-      return failed(
-        `The connection to "${server.name}" failed: ${describeConnectionError(retryError)}`,
-        now() - started,
-      );
+
+      // Retire only the client that failed. Another call may have reconnected.
+      if (connection) await deps.connections.markFailed(connection, detail);
+      if (tool.readOnly && attempt === 0) continue;
+      const uncertain = connection && !tool.readOnly
+        ? " The call may have reached the server and was not retried."
+        : "";
+      return failed(`The connection to "${server.name}" failed: ${detail}.${uncertain}`, now() - started);
     }
   }
 }

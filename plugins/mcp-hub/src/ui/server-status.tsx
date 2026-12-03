@@ -6,7 +6,7 @@ export function serverState(server: ServerView) {
     return { label: "Refreshing…", dot: "bg-sky-500 motion-safe:animate-pulse", tone: "text-muted-foreground" };
   }
   if (server.state === "needs-auth") return { label: "Sign-in required", dot: "bg-amber-500", tone: "text-amber-700 dark:text-amber-400" };
-  if (server.state === "failed") return { label: "Refresh failed", dot: "bg-amber-500", tone: "text-amber-700 dark:text-amber-400" };
+  if (server.state === "failed") return { label: "Connection issue", dot: "bg-amber-500", tone: "text-amber-700 dark:text-amber-400" };
   if (server.state === "ready") return { label: "Connected", dot: "bg-emerald-500", tone: "text-emerald-700 dark:text-emerald-400" };
   return { label: "Not connected", dot: "bg-muted-foreground/45", tone: "text-muted-foreground" };
 }
