@@ -7,6 +7,7 @@ A collection of plugins for [BB](https://getbb.app).
 - `bb-sidebar`
 - `bell`
 - `mcp-hub` (one MCP server list for every harness)
+- `skills-manager` (skill inventory grouped by owner, with editing and registry access)
 - `mise`
 - `pi`
 - `plain-copy` (copying selected timeline text yields plain text instead of Markdown)

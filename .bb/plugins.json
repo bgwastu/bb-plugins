@@ -10,6 +10,7 @@
     { "name": "usagi", "source": "./plugins/usagi" },
     { "name": "voice-groq", "source": "./plugins/voice-groq" },
     { "name": "bb-sidebar", "source": "./plugins/bb-sidebar" },
-    { "name": "mcp-hub", "source": "./plugins/mcp-hub" }
+    { "name": "mcp-hub", "source": "./plugins/mcp-hub" },
+    { "name": "skills-manager", "source": "./plugins/skills-manager" }
   ]
 }
