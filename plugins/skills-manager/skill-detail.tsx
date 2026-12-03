@@ -96,7 +96,7 @@ export function SkillDetail({ skill, owner, origin, workspace, onChange, onClose
 
   return (
     <section aria-label="Skill details" className="min-w-0 rounded-lg border bg-card">
-      <div className="border-b p-4">
+      <div className="border-b p-2.5">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
             <h2 className="break-words text-base font-semibold">{skill.name}</h2>
@@ -104,8 +104,8 @@ export function SkillDetail({ skill, owner, origin, workspace, onChange, onClose
           </div>
           <button className={buttonClass} onClick={onClose}>Close</button>
         </div>
-        {skill.description && <p className="mt-3 text-sm">{skill.description}</p>}
-        <dl className="mt-4 grid gap-2 text-xs">
+        {skill.description && <p className="mt-2 text-sm">{skill.description}</p>}
+        <dl className="mt-2 grid gap-1.5 text-xs">
           <div><dt className="font-medium">Providers</dt>
             <dd className="mt-0.5 text-muted-foreground">
               {skill.providers.length ? skill.providers.map(providerLabel).join(", ") : "Managed by BB"}
@@ -124,7 +124,7 @@ export function SkillDetail({ skill, owner, origin, workspace, onChange, onClose
         )}
       </div>
 
-      <div className="space-y-3 p-4">
+      <div className="space-y-2 p-2.5">
         <label className="block space-y-1 text-xs font-medium">
           File
           <select className={fieldClass} value={path}

@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { definePluginApp, useBbContext, useSdk,
+import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
+import { definePluginApp, experimental_Icon as Icon, useBbContext, useSdk,
   type PluginBrowserBbSdk } from "@get-bb/plugin-sdk/app";
 import { type Plugin, type Skill, originOf, providerLabel, scopeLabels } from "./inventory.js";
 import { SkillDetail, type Workspace } from "./skill-detail.js";
@@ -18,6 +18,14 @@ function SkillsPanel() {
   const [environments, setEnvironments] = useState<{ projectId: string; values: Environment[] }>({ projectId: "", values: [] });
   const [inventory, setInventory] = useState<{ key: string; skills: Skill[] } | null>(null);
   const [selectedId, setSelectedId] = useState("");
+  const [checked, setChecked] = useState<Set<string>>(() => new Set());
+  const [confirmation, setConfirmation] = useState<Skill[]>([]);
+  const [removing, setRemoving] = useState(false);
+  const [removedMessage, setRemovedMessage] = useState("");
+  const [removalErrors, setRemovalErrors] = useState<string[]>([]);
+  const [showFilters, setShowFilters] = useState(false);
+  const selectAll = useRef<HTMLInputElement>(null);
+  const removalDialog = useRef<HTMLDialogElement>(null);
   const detail = useRef<HTMLDivElement>(null);
   const [search, setSearch] = useState("");
   const [source, setSource] = useState("");
@@ -102,29 +110,43 @@ function SkillsPanel() {
   const owners = useMemo(() => new Map(plugins.map((plugin) => [plugin.id, plugin])), [plugins]);
   const scopes = [...new Set(skills.map((skill) => skill.scope))];
   const providers = [...new Set(skills.flatMap((skill) => skill.providers))].sort();
-  const groups = new Map<string, Skill[]>();
   const searchTerm = search.trim().toLowerCase();
   const selected = skills.find((skill) => skill.id === selectedId);
   const installedIds = new Set(skills.flatMap((skill) => skill.registrySkillId ? [skill.registrySkillId] : []));
+  const visible = skills.filter((skill) => {
+    if (source && skill.scope !== source) return false;
+    if (provider && !skill.providers.includes(provider)) return false;
+    if (editable && !skill.manageable) return false;
+    return !searchTerm || [skill.name, skill.description, skill.filePath, originOf(skill, owners)]
+      .some((text) => text?.toLowerCase().includes(searchTerm));
+  }).sort((a, b) => a.name.localeCompare(b.name));
+  const editableVisible = visible.filter((skill) => skill.manageable);
+  const marked = skills.filter((skill) => skill.manageable && checked.has(skill.id));
+  const markedVisible = editableVisible.filter((skill) => checked.has(skill.id)).length;
+  const filtersSet = Boolean(source || provider || editable || environmentId);
+  const showInventory = view === "inventory";
 
   useEffect(() => {
     if (selectedId) detail.current?.focus();
-  }, [selectedId]);
+  }, [selectedId, showInventory]);
 
-  for (const skill of skills) {
-    if (source && skill.scope !== source) continue;
-    if (provider && !skill.providers.includes(provider)) continue;
-    if (editable && !skill.manageable) continue;
-    const origin = originOf(skill, owners);
-    if (searchTerm && ![skill.name, skill.description, skill.filePath, origin].some((text) => text?.toLowerCase().includes(searchTerm))) continue;
-    const group = groups.get(origin) ?? [];
-    group.push(skill);
-    groups.set(origin, group);
-  }
+  useEffect(() => {
+    if (selectAll.current) {
+      selectAll.current.indeterminate = markedVisible > 0 && markedVisible < editableVisible.length;
+    }
+  }, [markedVisible, editableVisible.length, showInventory]);
+
+  useEffect(() => {
+    if (confirmation.length && !removalDialog.current?.open) removalDialog.current?.showModal();
+    if (!confirmation.length && removalDialog.current?.open) removalDialog.current?.close();
+  }, [confirmation.length]);
 
   function changeWorkspace(next: Workspace): void {
     setWorkspace(next);
     setSelectedId("");
+    setChecked(new Set());
+    setRemovalErrors([]);
+    setRemovedMessage("");
     setSource("");
     setProvider("");
     setInventoryError("");
@@ -134,17 +156,68 @@ function SkillsPanel() {
     setReload((n) => n + 1);
   }
 
+  function checkSkills(ids: Iterable<string>, enabled: boolean): void {
+    setChecked((previous) => {
+      const next = new Set(previous);
+      for (const id of ids) {
+        if (enabled) next.add(id);
+        else next.delete(id);
+      }
+      return next;
+    });
+  }
+
+  async function removeSelected(): Promise<void> {
+    if (!workspace || removing || confirmation.length === 0) return;
+    setRemoving(true);
+    setRemovedMessage("");
+    setRemovalErrors([]);
+    const removed = new Set<string>();
+    const failures: string[] = [];
+    for (const skill of confirmation) {
+      try {
+        await sdk.skills.remove({ ...workspace, skillId: skill.id });
+        removed.add(skill.id);
+      } catch (caught) {
+        failures.push(`${skill.name} · ${errorMessage(caught)}`);
+      }
+    }
+
+    setInventory((current) => current?.key === workspaceKey
+      ? { key: current.key, skills: current.skills.filter((skill) => !removed.has(skill.id)) }
+      : current);
+    checkSkills(removed, false);
+    setSelectedId((current) => removed.has(current) ? "" : current);
+    setRemovalErrors(failures);
+    setRemovedMessage(removed.size ? `Deleted ${removed.size} ${removed.size === 1 ? "skill" : "skills"}.` : "");
+    setConfirmation([]);
+    setRemoving(false);
+    reloadInventory();
+  }
+
+  function selectVisible(event: ChangeEvent<HTMLInputElement>): void {
+    checkSkills(editableVisible.map((skill) => skill.id), event.target.checked);
+  }
+
   return (
     <div className="h-full overflow-y-auto bg-background">
-      <main className="mx-auto max-w-6xl space-y-5 p-4 sm:p-6">
-        <header className="flex flex-wrap items-center justify-between gap-3">
-          <h1 className="text-xl font-semibold">{view === "inventory" ? "Skill inventory" : "Skills registry"}</h1>
-          <div role="group" aria-label="Skills view" className="flex gap-1">
-            <button className={`${buttonClass} aria-pressed:bg-muted`} aria-pressed={view === "inventory"}
-              onClick={() => setView("inventory")}>Inventory</button>
-            <button className={`${buttonClass} aria-pressed:bg-muted`} aria-pressed={view === "registry"}
-              onClick={() => setView("registry")}>Browse registry</button>
+      <main className="space-y-2 p-3">
+        <header className="flex flex-wrap items-center justify-between gap-2">
+          <div role="group" aria-label="Skills view" className="flex items-center gap-0.5 rounded-md border p-0.5">
+            <button className="rounded px-2 py-1 text-xs font-medium hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-pressed:bg-muted"
+              aria-pressed={showInventory} onClick={() => setView("inventory")}>Installed</button>
+            <button className="rounded px-2 py-1 text-xs font-medium hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-pressed:bg-muted"
+              aria-pressed={!showInventory} onClick={() => setView("registry")}>Browse registry</button>
           </div>
+          {showInventory && workspace && (
+            <div className="flex items-center gap-2 text-xs">
+              <span className="max-w-36 truncate text-muted-foreground">
+                {projects.find((project) => project.id === workspace.projectId)?.name}
+              </span>
+              <button className={buttonClass} disabled={loading || removing}
+                onClick={() => setSetupReload((n) => n + 1)}>{loading ? "Refreshing…" : "Refresh"}</button>
+            </div>
+          )}
         </header>
 
         {setupError && <div className="flex flex-wrap items-center gap-2">
@@ -152,20 +225,29 @@ function SkillsPanel() {
           <button className={buttonClass} onClick={() => setSetupReload((n) => n + 1)}>Retry</button>
         </div>}
 
-        {view === "registry" ? <Registry installed={installedIds} onInstalled={reloadInventory} /> : (
+        {!showInventory ? <Registry installed={installedIds} onInstalled={reloadInventory} /> : (
           <>
-            <section aria-label="Inventory filters" className="space-y-3 rounded-lg border p-3">
-              <div className="grid grid-cols-2 items-end gap-2 md:grid-cols-[1fr_1.2fr_auto]">
-                <label className="space-y-1 text-xs font-medium">Project
-                  <select className={fieldClass} value={projectId}
-                    disabled={projects.length === 0}
+            <div className="flex items-center gap-1.5">
+              <input aria-label="Search skills" className={`${fieldClass} flex-1`} type="search"
+                placeholder="Search skills or owners" value={search} onChange={(event) => setSearch(event.target.value)} />
+              <button className={`${buttonClass} aria-expanded:bg-muted`} aria-expanded={showFilters}
+                onClick={() => setShowFilters((open) => !open)}
+              >
+                <Icon name="Filter" className="size-3.5" aria-hidden />
+                Filters{filtersSet ? " •" : ""}
+              </button>
+            </div>
+            {showFilters && (
+              <section aria-label="Inventory filters" className="grid grid-cols-2 gap-2 rounded-md border p-2 sm:grid-cols-4">
+                <label className="space-y-0.5 text-xs font-medium">Project
+                  <select className={fieldClass} value={projectId} disabled={projects.length === 0}
                     onChange={(event) => changeWorkspace({ projectId: event.target.value, environmentId: null })}
                   >
                     {projects.length === 0 && <option value="">Loading projects…</option>}
                     {projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
                   </select>
                 </label>
-                <label className="space-y-1 text-xs font-medium">Workspace
+                <label className="space-y-0.5 text-xs font-medium">Workspace
                   <select className={fieldClass} value={environmentId ?? ""} disabled={!projectId}
                     onChange={(event) => changeWorkspace({ projectId, environmentId: event.target.value || null })}
                   >
@@ -178,85 +260,126 @@ function SkillsPanel() {
                     ))}
                   </select>
                 </label>
-                <button className={buttonClass} disabled={loading || !workspace}
-                  onClick={() => setSetupReload((n) => n + 1)}
-                >{loading ? "Refreshing…" : "Refresh inventory"}</button>
-              </div>
-              {environmentError && <p role="alert" className={errorClass}>{environmentError}</p>}
-
-              <div className="grid grid-cols-2 items-end gap-2 md:grid-cols-[2fr_1fr_1fr_auto]">
-                <label className="col-span-2 space-y-1 text-xs font-medium md:col-span-1">Search
-                  <input className={fieldClass} placeholder="Skill name or owner" value={search}
-                    onChange={(event) => setSearch(event.target.value)} />
-                </label>
-                <label className="space-y-1 text-xs font-medium">Source
+                <label className="space-y-0.5 text-xs font-medium">Source
                   <select className={fieldClass} value={source} onChange={(event) => setSource(event.target.value)}>
                     <option value="">All sources</option>
                     {scopes.map((scope) => <option key={scope} value={scope}>{scopeLabels[scope]}</option>)}
                   </select>
                 </label>
-                <label className="space-y-1 text-xs font-medium">Provider
+                <label className="space-y-0.5 text-xs font-medium">Provider
                   <select className={fieldClass} value={provider} onChange={(event) => setProvider(event.target.value)}>
                     <option value="">All providers</option>
                     {providers.map((id) => <option key={id} value={id}>{providerLabel(id)}</option>)}
                   </select>
                 </label>
-                <label className="flex min-h-8 items-center gap-2 text-xs font-medium">
+                <label className="col-span-2 flex items-center gap-1.5 text-xs font-medium">
                   <input type="checkbox" className="accent-current" checked={editable}
                     onChange={(event) => setEditable(event.target.checked)} />
                   Editable only
                 </label>
-              </div>
-            </section>
-
-            {inventoryError && <p role="alert" className={errorClass}>{inventoryError}</p>}
-            {!inventoryError && workspace && inventory?.key !== workspaceKey &&
-              <p role="status" className={mutedClass}>Loading skills…</p>}
-            {inventory?.key === workspaceKey && !inventoryError && (
-              <p className={mutedClass} role="status">
-                {Array.from(groups.values()).reduce((total, group) => total + group.length, 0)}
-                {" of "}{skills.length} discovered skills
-              </p>
+                {environmentError && <p role="alert" className={`${errorClass} col-span-full`}>{environmentError}</p>}
+              </section>
             )}
 
-            <div className={selected ? "grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)]" : "grid gap-4"}>
-              {selected && workspace && <div ref={detail} tabIndex={-1} className="min-w-0 lg:order-2">
-                <SkillDetail key={`${workspaceKey}:${selected.id}`}
-                  skill={selected} owner={selected.pluginId && selected.providers.length === 0 ? owners.get(selected.pluginId) : undefined}
-                  origin={originOf(selected, owners)} workspace={workspace} onChange={reloadInventory}
-                  onClose={() => setSelectedId((current) => current === selected.id ? "" : current)} />
-              </div>}
-              <div className="min-w-0 space-y-4">
-                {inventory?.key === workspaceKey && groups.size === 0 && (
-                  <p className={mutedClass}>{skills.length ? "No skills match these filters." : "BB discovered no skills in this workspace."}</p>
-                )}
-                {Array.from(groups.entries()).sort(([a], [b]) => a.localeCompare(b)).map(([origin, group]) => (
-                  <section key={origin} className="rounded-lg border">
-                    <h2 className="flex items-center justify-between gap-2 border-b bg-muted/35 px-3 py-2 text-xs font-semibold">
-                      <span className="break-words">{origin}</span>
-                      <span className={mutedClass}>{group.length}</span>
-                    </h2>
-                    <ul className="divide-y">
-                      {group.map((skill) => (
-                        <li key={skill.id}>
-                          <button className="flex w-full min-w-0 items-center gap-2 rounded-sm px-3 py-2 text-left hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-pressed:bg-muted"
-                            onClick={() => setSelectedId(skill.id)} aria-pressed={selected?.id === skill.id}
-                          >
-                            <span className="min-w-0 flex-1">
-                              <span className="block break-words text-sm font-medium">{skill.name}</span>
-                              {skill.description && <span className="line-clamp-2 text-xs text-muted-foreground">{skill.description}</span>}
-                            </span>
-                            {skill.manageable && <span className={mutedClass}>Editable</span>}
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                  </section>
-                ))}
+            {inventoryError && <p role="alert" className={errorClass}>{inventoryError}</p>}
+            {removedMessage && <p role="status" className={mutedClass}>{removedMessage}</p>}
+            {removalErrors.length > 0 && (
+              <div role="alert" className="rounded-md border border-destructive/30 px-2 py-1.5 text-xs text-destructive">
+                <p className="font-medium">{removalErrors.length} {removalErrors.length === 1 ? "skill" : "skills"} could not be deleted.</p>
+                <ul>{removalErrors.map((failure, index) => <li key={index}>{failure}</li>)}</ul>
               </div>
+            )}
+            {!inventoryError && workspace && inventory?.key !== workspaceKey && (
+              <p role="status" className={mutedClass}>Loading skills…</p>
+            )}
+
+            <div className={selected ? "grid items-start gap-2 lg:grid-cols-[minmax(0,1fr)_minmax(21rem,0.8fr)]" : "grid gap-2"}>
+              {selected && workspace && (
+                <div ref={detail} tabIndex={-1} className="min-w-0 lg:sticky lg:top-0 lg:order-2">
+                  <SkillDetail key={`${workspaceKey}:${selected.id}`}
+                    skill={selected} owner={selected.pluginId && selected.providers.length === 0 ? owners.get(selected.pluginId) : undefined}
+                    origin={originOf(selected, owners)} workspace={workspace} onChange={reloadInventory}
+                    onClose={() => setSelectedId((current) => current === selected.id ? "" : current)} />
+                </div>
+              )}
+              <section aria-label="Installed skills" className="min-w-0 overflow-hidden rounded-md border">
+                <div className="flex min-h-8 flex-wrap items-center gap-1.5 border-b bg-muted/35 px-2 py-1">
+                  <label className="inline-flex flex-1 items-center gap-2 text-xs font-medium">
+                    <input ref={selectAll} type="checkbox" className="size-3.5 accent-current"
+                      aria-label="Select all visible editable skills"
+                      disabled={editableVisible.length === 0 || removing}
+                      checked={editableVisible.length > 0 && markedVisible === editableVisible.length}
+                      onChange={selectVisible} />
+                    <span aria-live="polite">
+                      {marked.length ? `${marked.length} selected` : `${visible.length} of ${skills.length} skills`}
+                    </span>
+                  </label>
+                  {marked.length > 0 && (
+                    <>
+                      <button className="rounded px-2 py-1 text-xs hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+                        onClick={() => setChecked(new Set())}>Clear</button>
+                      <button className={`${buttonClass} min-h-6 border-destructive/25 py-0.5 text-destructive`}
+                        disabled={removing || loading} onClick={() => setConfirmation(marked)}>Delete selected</button>
+                    </>
+                  )}
+                </div>
+                {inventory?.key === workspaceKey && visible.length === 0 && (
+                  <p className={`${mutedClass} p-3`}>
+                    {skills.length ? "No skills match these filters." : "BB discovered no skills in this workspace."}
+                  </p>
+                )}
+                <ul className="divide-y">
+                  {visible.map((skill) => {
+                    const origin = originOf(skill, owners);
+                    const isChecked = skill.manageable && checked.has(skill.id);
+                    return (
+                      <li key={skill.id} className={`flex min-h-9 items-center gap-1 px-2 ${isChecked ? "bg-muted/60" : ""}`}>
+                        {skill.manageable ? (
+                          <input type="checkbox" className="size-3.5 shrink-0 accent-current"
+                            aria-label={`Select ${skill.name}`} checked={isChecked} disabled={removing}
+                            onChange={(event) => checkSkills([skill.id], event.target.checked)} />
+                        ) : (
+                          <span className="inline-flex size-3.5 shrink-0 items-center justify-center text-muted-foreground"
+                            role="img" aria-label="Managed by its source" title="Managed by its source">
+                            <Icon name="Lock" fallback="Circle" className="size-3" aria-hidden />
+                          </span>
+                        )}
+                        <button className="grid min-h-8 min-w-0 flex-1 items-center gap-x-2 rounded px-1.5 py-1 text-left hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-pressed:bg-muted sm:grid-cols-[minmax(0,1fr)_minmax(0,11rem)_auto]"
+                          onClick={() => setSelectedId(skill.id)} aria-pressed={selected?.id === skill.id}>
+                          <span className="block truncate text-sm font-medium" title={skill.description ?? skill.name}>{skill.name}</span>
+                          <span className="block truncate text-xs text-muted-foreground" title={origin}>{origin}</span>
+                          <Icon name="ChevronRight" className="hidden size-3 text-muted-foreground sm:inline" aria-hidden />
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
             </div>
           </>
         )}
+
+        <dialog ref={removalDialog} aria-labelledby="confirm-delete-skills"
+          className="m-auto w-[calc(100%_-_2rem)] max-w-md rounded-lg border bg-background p-3 text-foreground shadow-lg backdrop:bg-black/50"
+          onCancel={(event) => { event.preventDefault(); if (!removing) setConfirmation([]); }}>
+          <h2 id="confirm-delete-skills" className="text-sm font-semibold">
+            Delete {confirmation.length} {confirmation.length === 1 ? "skill" : "skills"}?
+          </h2>
+          <p className="mt-1 text-xs text-muted-foreground">BB will remove the selected skill folders from their sources.</p>
+          <ul className="my-2 max-h-36 divide-y overflow-y-auto rounded border text-xs">
+            {confirmation.map((skill) => (
+              <li key={skill.id} className="px-2 py-1">
+                <p className="font-medium">{skill.name}</p>
+                <p className="break-all text-muted-foreground">{skill.filePath}</p>
+              </li>
+            ))}
+          </ul>
+          <div className="flex justify-end gap-1.5">
+            <button className={buttonClass} autoFocus disabled={removing} onClick={() => setConfirmation([])}>Cancel</button>
+            <button className={`${buttonClass} bg-destructive text-white hover:bg-destructive/85`} disabled={removing}
+              onClick={() => void removeSelected()}>{removing ? "Deleting…" : "Delete skills"}</button>
+          </div>
+        </dialog>
       </main>
     </div>
   );
