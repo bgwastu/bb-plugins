@@ -1,55 +1,62 @@
-// What this plugin turns OFF in the provider, so that what it turns on means
+// What this plugin can turn OFF in a provider, so that what it turns on means
 // something.
 //
 // A provider loads MCP servers of its own accord - Claude Code pulls the
 // connectors attached to the signed-in claude.ai account - and those arrive
-// alongside this plugin's tools, under different names, with no relation to
-// the per-project selection the panel edits. The cost is not theoretical:
-// the design doc measures a bare Claude Code session at 50,329 prompt tokens
-// and the same session with twelve claude.ai connectors at 238,052. Nothing
-// in the plugin's own selection can reach that.
+// alongside this plugin's tools, outside any selection this plugin keeps. The
+// cost is not theoretical: twelve claude.ai connectors have been measured at
+// roughly 188k prompt tokens a session.
 //
-// `experimental_contributeEnv` is the one lever it has. BB folds the entries
-// into the thread environment after the shell env and ships them to the
-// provider bridge, which spreads them over `process.env` when it builds the
-// session - so this is per thread, not per machine, which is what the design
-// doc said would need a core change before BB grew this hook.
+// This used to be unconditional. It is a setting now, off by default, because
+// the plugin does not own the user's provider configuration: someone may want
+// both, and the panel cannot make that cheaper either way.
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 
-/**
- * Registers the provider environment this plugin needs to be the only source
- * of MCP tools.
- *
- * Unconditional, and deliberately so: a switch would describe a state in
- * which the plugin is installed and something else also supplies MCP tools,
- * which is the state this exists to remove.
- *
- * Narrower than the name suggests, in two directions worth stating:
- *
- * - It stops the claude.ai connectors and nothing else. Servers the user
- *   wrote into `~/.claude.json` themselves still load; the only lever over
- *   those is `--strict-mcp-config`, and BB drives Claude Code through the
- *   Agent SDK and never passes it.
- * - There is no Codex counterpart. Codex has no environment variable for
- *   this at all, and contributed env would not reach it anyway - BB maps it
- *   to `shell_environment_policy.set.*`, which is the environment for shell
- *   commands the agent runs, not the codex process. Codex is switched off in
- *   `~/.codex/config.toml` with `[features] apps = false`, by hand, once.
- *   Registering a resolver for `codex` here would be theatre.
- */
+export const DISABLE_CONNECTORS_SETTING = "disableClaudeConnectors";
+
 export function registerProviderEnv(bb: BbPluginApi): void {
-  bb.providers.experimental_contributeEnv("claude-code", () => [
-    {
-      name: "ENABLE_CLAUDEAI_MCP_SERVERS",
-      value: "0",
-      reason: "MCP tools come from the MCP plugin, so claude.ai connectors are off",
+  const settings = bb.settings.define({
+    [DISABLE_CONNECTORS_SETTING]: {
+      type: "boolean",
+      label: "Disable claude.ai connectors",
+      description:
+        "Claude Code loads the connectors attached to your claude.ai account on its own, outside this plugin's tools. "
+        + "Turn this on to stop that and make the MCP page the only source of MCP tools in Claude Code threads. "
+        + "It does not touch servers you wrote into ~/.claude.json yourself, and Codex has no equivalent: set "
+        + "[features] apps = false in ~/.codex/config.toml instead.",
+      default: false,
     },
-  ]);
+  });
+
+  async function suppressing(): Promise<boolean> {
+    try {
+      return (await settings.get())[DISABLE_CONNECTORS_SETTING] === true;
+    } catch {
+      // A settings read that fails after dispose is not a reason to change a
+      // provider's environment.
+      return false;
+    }
+  }
+
+  bb.providers.experimental_contributeEnv("claude-code", async () => {
+    if (!(await suppressing())) return [];
+    return [
+      {
+        name: "ENABLE_CLAUDEAI_MCP_SERVERS",
+        value: "0",
+        reason: "MCP tools come from the MCP Hub plugin, so claude.ai connectors are off",
+      },
+    ];
+  });
+
   // Without this the thread's environment view shows an override with no
   // account of itself. The label is what a user scanning that list reads.
-  bb.providers.experimental_contributeEnvHealth("claude-code", () => ({
-    label: "MCP via plugin",
-    statusMessage:
-      "claude.ai connectors are not loaded; MCP tools come from the MCP plugin.",
-  }));
+  bb.providers.experimental_contributeEnvHealth("claude-code", async () =>
+    (await suppressing())
+      ? {
+          label: "MCP via plugin",
+          statusMessage: "claude.ai connectors are not loaded; MCP tools come from the MCP Hub plugin.",
+        }
+      : null,
+  );
 }
