@@ -135,7 +135,7 @@ function SkillsPanel() {
   const editableVisible = userView ? visible.filter((skill) => skill.manageable) : [];
   const marked = userView ? tabSkills.filter((skill) => skill.manageable && checked.has(skill.id)) : [];
   const markedVisible = editableVisible.filter((skill) => checked.has(skill.id)).length;
-  const filtersSet = Boolean(source || provider || editable || environmentId);
+  const filtersSet = Boolean(source || provider || editable);
 
   useEffect(() => {
     if (selectedId) detail.current?.focus();
@@ -252,7 +252,7 @@ function SkillsPanel() {
 
   return (
     <div className="h-full overflow-y-auto bg-background">
-      <main className="space-y-2 p-3">
+      <main className="@container space-y-3 p-3">
         <header className="flex flex-wrap items-center justify-between gap-2">
           <div role="tablist" aria-label="Skills" onKeyDown={navigateTabs}
             className="flex items-center gap-0.5 rounded-md border p-0.5">
@@ -263,15 +263,6 @@ function SkillsPanel() {
                 onClick={() => changeTab(id)}>{label}</button>
             ))}
           </div>
-          {showInventory && workspace && (
-            <div className="flex items-center gap-2 text-xs">
-              <span className="max-w-36 truncate text-muted-foreground">
-                {projects.find((project) => project.id === workspace.projectId)?.name}
-              </span>
-              <button className={buttonClass} disabled={loading || removing}
-                onClick={() => setSetupReload((n) => n + 1)}>{loading ? "Refreshing…" : "Refresh"}</button>
-            </div>
-          )}
         </header>
 
         {setupError && <div className="flex flex-wrap items-center gap-2">
@@ -282,6 +273,35 @@ function SkillsPanel() {
         <div id="skills-tab-content" role="tabpanel" aria-labelledby={`skills-tab-${view}`} className="space-y-2">
         {!showInventory ? <Registry installed={installedIds} onInstalled={reloadInventory} /> : (
           <>
+            <section aria-label="Skill location" className="grid grid-cols-2 items-end gap-2 @min-[500px]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
+              <label className="space-y-0.5 text-xs font-medium">Project
+                <select className={fieldClass} value={projectId} disabled={projects.length === 0}
+                  onChange={(event) => changeWorkspace({ projectId: event.target.value, environmentId: null })}
+                >
+                  {projects.length === 0 && <option value="">Loading projects…</option>}
+                  {projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
+                </select>
+              </label>
+              <label className="space-y-0.5 text-xs font-medium">Workspace
+                <select className={fieldClass} value={environmentId ?? ""} disabled={!projectId}
+                  onChange={(event) => changeWorkspace({ projectId, environmentId: event.target.value || null })}
+                >
+                  <option value="">Project default</option>
+                  {environmentId && !environments.values.some((env) => env.id === environmentId) && (
+                    <option value={environmentId}>Current thread workspace</option>
+                  )}
+                  {environments.projectId === projectId && environments.values.map((env) => (
+                    <option key={env.id} value={env.id}>{env.name ?? env.branchName ?? env.path ?? env.id}</option>
+                  ))}
+                </select>
+              </label>
+              <button className={`${buttonClass} col-span-2 justify-self-start @min-[500px]:col-span-1`}
+                disabled={!workspace || loading || removing} onClick={() => setSetupReload((n) => n + 1)}>
+                <Icon name="RefreshCw" className="size-3.5" aria-hidden />
+                {loading ? "Refreshing…" : "Refresh"}
+              </button>
+              {environmentError && <p role="alert" className={`${errorClass} col-span-full`}>{environmentError}</p>}
+            </section>
             <div className="flex items-center gap-1.5">
               <input aria-label="Search skills" className={`${fieldClass} flex-1`} type="search"
                 placeholder="Search skills or owners" value={search} onChange={(event) => setSearch(event.target.value)} />
@@ -293,28 +313,7 @@ function SkillsPanel() {
               </button>
             </div>
             {showFilters && (
-              <section aria-label="Inventory filters" className="grid grid-cols-2 gap-2 rounded-md border p-2 sm:grid-cols-4">
-                <label className="space-y-0.5 text-xs font-medium">Project
-                  <select className={fieldClass} value={projectId} disabled={projects.length === 0}
-                    onChange={(event) => changeWorkspace({ projectId: event.target.value, environmentId: null })}
-                  >
-                    {projects.length === 0 && <option value="">Loading projects…</option>}
-                    {projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
-                  </select>
-                </label>
-                <label className="space-y-0.5 text-xs font-medium">Workspace
-                  <select className={fieldClass} value={environmentId ?? ""} disabled={!projectId}
-                    onChange={(event) => changeWorkspace({ projectId, environmentId: event.target.value || null })}
-                  >
-                    <option value="">Project default</option>
-                    {environmentId && !environments.values.some((env) => env.id === environmentId) && (
-                      <option value={environmentId}>Current thread workspace</option>
-                    )}
-                    {environments.projectId === projectId && environments.values.map((env) => (
-                      <option key={env.id} value={env.id}>{env.name ?? env.branchName ?? env.path ?? env.id}</option>
-                    ))}
-                  </select>
-                </label>
+              <section aria-label="Inventory filters" className="grid grid-cols-2 gap-2 rounded-md border p-2">
                 <label className="space-y-0.5 text-xs font-medium">Source
                   <select className={fieldClass} value={source} onChange={(event) => setSource(event.target.value)}>
                     <option value="">All sources</option>
@@ -332,11 +331,13 @@ function SkillsPanel() {
                     onChange={(event) => setEditable(event.target.checked)} />
                   Editable only
                 </label>}
-                {environmentError && <p role="alert" className={`${errorClass} col-span-full`}>{environmentError}</p>}
               </section>
             )}
 
-            {inventoryError && <p role="alert" className={errorClass}>{inventoryError}</p>}
+            {inventoryError && <div className="flex flex-wrap items-center gap-2">
+              <p role="alert" className={errorClass}>{inventoryError}</p>
+              <button className={buttonClass} onClick={reloadInventory}>Retry</button>
+            </div>}
             {removedMessage && <p role="status" className={mutedClass}>{removedMessage}</p>}
             {removalErrors.length > 0 && (
               <div role="alert" className="rounded-md border border-destructive/30 px-2 py-1.5 text-xs text-destructive">
@@ -348,9 +349,9 @@ function SkillsPanel() {
               <p role="status" className={mutedClass}>Loading skills…</p>
             )}
 
-            <div className={selected ? "grid items-start gap-2 lg:grid-cols-[minmax(0,1fr)_minmax(21rem,0.8fr)]" : "grid gap-2"}>
+            <div className={selected ? "grid items-start gap-2 @min-[800px]:grid-cols-[minmax(0,1fr)_minmax(21rem,0.8fr)]" : "grid gap-2"}>
               {selected && workspace && (
-                <div ref={detail} tabIndex={-1} className="min-w-0 lg:sticky lg:top-0 lg:order-2">
+                <div ref={detail} tabIndex={-1} className="min-w-0 @min-[800px]:sticky @min-[800px]:top-0 @min-[800px]:order-2">
                   <SkillDetail key={`${workspaceKey}:${selected.id}`}
                     skill={selected} dirtyRef={dirty} owner={selected.pluginId && selected.providers.length === 0 ? owners.get(selected.pluginId) : undefined}
                     origin={originOf(selected, owners)} workspace={workspace} onChange={reloadInventory}
@@ -379,9 +380,19 @@ function SkillsPanel() {
                   )}
                 </div>
                 {inventory?.key === workspaceKey && visible.length === 0 && (
-                  <p className={`${mutedClass} p-3`}>
-                    {tabSkills.length ? "No skills match these filters." : userView ? "No user skills in this workspace." : "No built-in or plugin skills in this workspace."}
-                  </p>
+                  <div className="space-y-2 p-3">
+                    <p className={mutedClass}>
+                      {tabSkills.length ? "No skills match these filters." : userView ? "No user skills in this workspace." : "No built-in or plugin skills in this workspace."}
+                    </p>
+                    {tabSkills.length > 0 && (
+                      <button className={buttonClass} onClick={() => {
+                        setSearch("");
+                        setSource("");
+                        setProvider("");
+                        setEditable(false);
+                      }}>Clear filters</button>
+                    )}
+                  </div>
                 )}
                 <ul className="divide-y">
                   {visible.map((skill) => {

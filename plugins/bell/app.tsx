@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { definePluginApp, useRpc, useSettings } from "@get-bb/plugin-sdk/app";
+import { definePluginApp, experimental_Icon as Icon, useRpc, useSettings } from "@get-bb/plugin-sdk/app";
 import type { rpcContract } from "./server";
 import { SOUND_NAMES } from "./sound-names";
 import {
@@ -71,30 +71,36 @@ function BellSettingsSection() {
   };
 
   return (
-    <div className="space-y-2 pt-1">
-      {SOUND_ROWS.map(({ key, label, gate, gateLabel }) => {
-        const off = values?.[gate] === false;
-        return (
-          <div key={key} className="flex items-center gap-3 rounded-md border border-border/60 px-3 py-2">
-            <div className="w-36 shrink-0">
-              <span className="text-sm font-medium">{label}</span>
-              {off && <p className="text-xs text-muted-foreground">Off: turn on “{gateLabel}”</p>}
+    <div className="@container space-y-2 pt-1">
+      <div className="divide-y overflow-hidden rounded-md border">
+        {SOUND_ROWS.map(({ key, label, gate, gateLabel }) => {
+          const off = values?.[gate] === false;
+          return (
+            <div key={key} className="grid items-center gap-2 px-3 py-2 @min-[440px]:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)]">
+              <div className="min-w-0">
+                <label htmlFor={`bell-${key}`} className="text-sm font-medium">{label}</label>
+                {off && <p className="text-xs text-muted-foreground">Turn on “{gateLabel}” to use this sound.</p>}
+              </div>
+              <div className="flex min-w-0 items-center gap-2">
+                <select
+                  id={`bell-${key}`}
+                  value={sounds[key]}
+                  onChange={(event) => void updateSound(key, event.target.value)}
+                  disabled={off}
+                  className="h-8 min-w-0 flex-1 rounded-md border border-input bg-background px-2 text-sm disabled:opacity-50"
+                >
+                  <SoundOptions />
+                </select>
+                <button type="button" onClick={() => void preview(sounds[key])} disabled={off}
+                  className="inline-flex size-8 shrink-0 items-center justify-center rounded-md border hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40"
+                  aria-label={`Preview ${label.toLowerCase()} sound`} title="Preview sound">
+                  <Icon name="Play" className="size-3.5" aria-hidden />
+                </button>
+              </div>
             </div>
-            <select
-              value={sounds[key]}
-              onChange={(event) => void updateSound(key, event.target.value)}
-              disabled={off}
-              className="min-w-0 flex-1 rounded-md border border-input bg-background px-3 py-2 text-sm disabled:cursor-not-allowed disabled:opacity-50"
-              aria-label={label + " sound"}
-            >
-              <SoundOptions />
-            </select>
-            <button type="button" onClick={() => void preview(sounds[key])} disabled={off} className="inline-flex size-9 shrink-0 items-center justify-center rounded-md border border-border text-sm hover:bg-muted/50 disabled:cursor-not-allowed disabled:opacity-40" aria-label={`Play ${label} sound`} title={`Play ${label} sound`}>
-              <span aria-hidden="true">▶</span>
-            </button>
-          </div>
-        );
-      })}
+          );
+        })}
+      </div>
       {problem && <p role="alert" className="text-xs text-destructive">{problem}</p>}
     </div>
   );

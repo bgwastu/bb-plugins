@@ -96,12 +96,12 @@ export function McpComposerPopup() {
               <span className="min-w-0 flex-1 truncate text-xs" title={server.name}>{server.name}</span>
               {server.enabled && server.state === "needs-auth" && (
                 <Button variant="ghost" size="sm" className="h-6 px-1.5 text-xs text-amber-700 dark:text-amber-400"
-                  onClick={() => manage()}
+                  onClick={() => manage(`servers/${server.id}`)}
                 >
                   Sign in
                 </Button>
               )}
-              <Switch checked={server.enabled} aria-busy={busy}
+              <Switch checked={server.enabled} disabled={busy}
                 onCheckedChange={(enabled) => void toggle(server.id, enabled)}
                 aria-label={`Enable ${server.name} for all threads`} />
             </div>

@@ -146,8 +146,8 @@ function UsagiDashboardPage() {
       if (selectedProvider !== "all" && p !== selectedProvider) {
         return false;
       }
-      if (!searchQuery.trim()) return true;
-      const q = searchQuery.toLowerCase();
+      const q = searchQuery.trim().toLowerCase();
+      if (!q) return true;
       return (
         item.account.name.toLowerCase().includes(q) ||
         p.toLowerCase().includes(q) ||
@@ -156,69 +156,75 @@ function UsagiDashboardPage() {
     });
   }, [accounts, selectedProvider, searchQuery]);
 
+  const filtersActive = Boolean(searchQuery.trim() || selectedProvider !== "all");
+
   return (
-    <div className="h-full min-h-0 flex-1 overflow-y-auto bg-background/50">
+    <div className="@container h-full min-h-0 flex-1 overflow-y-auto bg-background">
       <div className="mx-auto box-border w-full max-w-6xl space-y-3 px-3.5 pb-8 pt-3 md:px-5">
         {error ? (
-          <div className="flex items-center gap-2 rounded-lg border border-destructive/20 bg-destructive/10 p-2.5 text-xs text-destructive">
+          <div role="alert" className="flex items-start gap-2 rounded-lg border border-destructive/20 bg-destructive/10 p-2.5 text-xs text-destructive">
             <Icon name="AlertTriangle" className="size-3.5 shrink-0" />
             <span>{error}</span>
           </div>
         ) : null}
 
-        {/* Compact Filter Chips & Search Bar */}
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex flex-wrap items-center gap-1">
-            <button
-              type="button"
-              onClick={() => setSelectedProvider("all")}
-              className={`inline-flex items-center rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors ${
-                selectedProvider === "all"
-                  ? "bg-primary text-primary-foreground"
-                  : "bg-muted/70 text-muted-foreground hover:bg-muted hover:text-foreground"
-              }`}
-            >
-              All ({accounts.length})
-            </button>
-            {Array.from(providerCounts.entries()).map(([prov, count]) => {
-              const isSelected = selectedProvider === prov;
-              return (
-                <button
-                  key={prov}
-                  type="button"
-                  onClick={() => setSelectedProvider(prov)}
-                  className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium transition-colors ${
-                    isSelected
-                      ? "bg-primary text-primary-foreground"
-                      : "bg-muted/70 text-muted-foreground hover:bg-muted hover:text-foreground"
-                  }`}
-                >
-                  <ProviderIcon provider={prov} size={12} svg={icons[prov]} />
-                  <span>{providerLabel(board?.providers, prov)}</span>
-                  <span className="font-mono text-[10px] opacity-70">({count})</span>
-                </button>
-              );
-            })}
-          </div>
+        {accounts.length > 0 && (
+          <div className="flex flex-col gap-2 @min-[520px]:flex-row @min-[520px]:items-center @min-[520px]:justify-between">
+            <div role="group" aria-label="Filter by provider" className="flex flex-wrap items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setSelectedProvider("all")}
+                aria-pressed={selectedProvider === "all"}
+                className={`inline-flex items-center min-h-7 rounded-md px-2 text-xs font-medium transition-colors ${
+                  selectedProvider === "all"
+                    ? "bg-primary text-primary-foreground"
+                    : "bg-muted/70 text-muted-foreground hover:bg-muted hover:text-foreground"
+                }`}
+              >
+                All ({accounts.length})
+              </button>
+              {Array.from(providerCounts.entries()).map(([prov, count]) => {
+                const isSelected = selectedProvider === prov;
+                return (
+                  <button
+                    key={prov}
+                    type="button"
+                    onClick={() => setSelectedProvider(prov)}
+                    aria-pressed={isSelected}
+                    className={`inline-flex items-center gap-1 min-h-7 rounded-md px-2 text-xs font-medium transition-colors ${
+                      isSelected
+                        ? "bg-primary text-primary-foreground"
+                        : "bg-muted/70 text-muted-foreground hover:bg-muted hover:text-foreground"
+                    }`}
+                  >
+                    <ProviderIcon provider={prov} size={12} svg={icons[prov]} />
+                    <span>{providerLabel(board?.providers, prov)}</span>
+                    <span className="font-mono text-[10px] opacity-70">({count})</span>
+                  </button>
+                );
+              })}
+            </div>
 
-          <div className="relative w-full sm:w-56">
-            <Icon
-              name="Search"
-              className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
-            />
-            <Input
-              type="search"
-              placeholder="Search accounts or models..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="h-8 pl-8 pr-2.5 text-xs"
-            />
+            <div className="relative w-full @min-[520px]:w-52 @min-[520px]:shrink-0">
+              <Icon
+                name="Search"
+                className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
+              />
+              <Input
+                type="search"
+                aria-label="Search accounts"
+                placeholder="Search accounts"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="h-8 pl-8 pr-2.5 text-xs"
+              />
+            </div>
           </div>
-        </div>
+        )}
 
         {/* Compact Accounts Grid */}
         {loading && !board ? (
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4">
+          <div className="grid grid-cols-1 gap-2.5 @min-[500px]:grid-cols-2 @min-[750px]:grid-cols-3 @min-[1000px]:grid-cols-4">
             {[1, 2, 3, 4, 5, 6, 7, 8].map((i) => (
               <div
                 key={i}
@@ -241,14 +247,17 @@ function UsagiDashboardPage() {
         ) : filteredAccounts.length === 0 ? (
           <div className="space-y-2 rounded-lg border border-dashed border-border p-8 text-center">
             <p className="text-xs text-muted-foreground">
-              {searchQuery
-                ? `No accounts found matching "${searchQuery}".`
-                : selectedProvider !== "all"
-                  ? "No accounts found for this provider filter."
-                  : error
-                    ? "Usage could not be loaded. Check the endpoint in the plugin settings."
-                    : "Usagi has no accounts to show yet."}
+              {accounts.length && filtersActive
+                ? "No accounts match these filters."
+                : error
+                  ? "Usage could not be loaded. Check the endpoint in the plugin settings."
+                  : "Usagi has no accounts to show yet."}
             </p>
+            {accounts.length > 0 && filtersActive && (
+              <Button variant="outline" size="sm" onClick={() => { setSearchQuery(""); setSelectedProvider("all"); }}>
+                Clear filters
+              </Button>
+            )}
             {error && !board ? (
               <Button variant="outline" size="sm" onClick={refetch} disabled={refreshing}>
                 {refreshing ? "Trying…" : "Try again"}
@@ -256,7 +265,7 @@ function UsagiDashboardPage() {
             ) : null}
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4">
+          <div className="grid grid-cols-1 gap-2.5 @min-[500px]:grid-cols-2 @min-[750px]:grid-cols-3 @min-[1000px]:grid-cols-4">
             {filteredAccounts.map((item) => (
               <AccountTile
                 key={item.account.id}

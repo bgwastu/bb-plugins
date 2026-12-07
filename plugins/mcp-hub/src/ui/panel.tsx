@@ -69,9 +69,9 @@ function OAuthCallback({ onDone }: { onDone(): void }) {
   return (
     <div className="flex h-full items-center justify-center p-6">
       <div className="max-w-sm space-y-3 text-center">
-        <p className={`text-sm ${failed ? "text-destructive" : ""}`}>{message}</p>
+        <p role={failed ? "alert" : "status"} className={`text-sm ${failed ? "text-destructive" : ""}`}>{message}</p>
         <Button variant="outline" size="sm" onClick={onDone}>
-          Back
+          Back to servers
         </Button>
       </div>
     </div>
@@ -91,8 +91,9 @@ export function McpPanel({ subPath }: { subPath: string }) {
   const [statusFilter, setStatusFilter] = useState("all");
   const [refreshing, setRefreshing] = useState(false);
   const [feedback, setFeedback] = useState<{ text: string; error: boolean } | null>(null);
-  const goToPanel = useCallback(() => navigate.toPluginPanel("mcp-hub"), [navigate]);
+  const goToPanel = useCallback(() => navigate.toPluginPanel("mcp-hub", { replace: true }), [navigate]);
   const addingFromMenu = subPath === "add";
+  const serverRoute = subPath.startsWith("servers/") ? subPath.slice("servers/".length) : null;
 
   if (subPath.startsWith("oauth/callback")) {
     return <OAuthCallback onDone={goToPanel} />;
@@ -157,11 +158,14 @@ export function McpPanel({ subPath }: { subPath: string }) {
     setFormOpen(true);
   }
 
-  const openServer = servers.find((server) => server.id === openId) ?? null;
+  const openServer = servers.find((server) => serverRoute
+    ? encodeURIComponent(server.id) === serverRoute
+    : server.id === openId) ?? null;
+  const missingServer = serverRoute && snapshot && !openServer;
 
   return (
     <div className="h-full overflow-y-auto">
-      <main className="w-full max-w-4xl space-y-2 p-3">
+      <main className="@container w-full max-w-4xl space-y-3 p-3">
         <header className="flex flex-wrap items-center justify-between gap-2">
           <div className="min-w-0">
             <h1 className="text-base font-semibold">MCP servers</h1>
@@ -180,6 +184,13 @@ export function McpPanel({ subPath }: { subPath: string }) {
             <Button type="button" size="sm" onClick={addServer}>Add server</Button>
           </div>
         </header>
+
+        {missingServer && (
+          <div className="flex flex-wrap items-center gap-2 rounded-md border px-3 py-2">
+            <p role="status" className="text-sm text-muted-foreground">This server is no longer configured.</p>
+            <Button variant="ghost" size="sm" onClick={goToPanel}>Back to servers</Button>
+          </div>
+        )}
 
         {snapshot?.truncated && (
           <p className="rounded-md border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-sm text-amber-700 dark:text-amber-400">
@@ -210,9 +221,9 @@ export function McpPanel({ subPath }: { subPath: string }) {
         {servers.length > 0 && (
           <section aria-label="Configured servers" className="overflow-hidden rounded-md border bg-card">
             {servers.length > 1 && (
-              <div className="flex flex-wrap items-center gap-1.5 border-b bg-muted/25 px-2 py-1.5">
+              <div className="flex flex-wrap items-center gap-2 border-b bg-muted/25 p-2">
                 <Input aria-label="Search servers" placeholder="Search servers" value={query}
-                  onChange={(event) => setQuery(event.target.value)} className="min-w-36 flex-1" />
+                  onChange={(event) => setQuery(event.target.value)} className="min-w-32 flex-1" />
                 <select aria-label="Filter by status" className="h-8 rounded-md border border-input bg-background px-2.5 text-xs focus-visible:ring-2 focus-visible:ring-ring"
                   value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}
                 >
@@ -230,18 +241,18 @@ export function McpPanel({ subPath }: { subPath: string }) {
                     <button type="button" className="flex min-w-0 flex-1 items-center gap-2 rounded px-1.5 py-1.5 text-left hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       onClick={() => setOpenId(server.id)}
                     >
-                      <span className="hidden size-6 shrink-0 items-center justify-center text-muted-foreground sm:inline-flex">
+                      <span className="hidden size-6 shrink-0 items-center justify-center text-muted-foreground @min-[520px]:inline-flex">
                         <Icon name={server.transport === "stdio" ? "Terminal" : "mcp-hub/mcp"} fallback="mcp-hub/mcp" className="size-4" aria-hidden />
                       </span>
-                      <span className="grid min-w-0 flex-1 gap-x-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,12rem)] sm:items-center">
+                      <span className="grid min-w-0 flex-1 gap-x-2 @min-[520px]:grid-cols-[minmax(0,1fr)_minmax(0,12rem)] @min-[520px]:items-center">
                         <span className="min-w-0">
                           <span className="block truncate text-sm font-semibold">{server.name}</span>
                           <span className="block truncate text-xs text-muted-foreground">{serverTarget(server)}</span>
                         </span>
-                        <span className="flex flex-wrap items-center gap-x-2 sm:justify-end">
+                        <span className="flex flex-wrap items-center gap-x-2 @min-[520px]:justify-end">
                           <ServerStatus server={server} />
                           {server.toolCount !== null && (
-                            <span className="min-w-12 text-xs tabular-nums text-muted-foreground sm:text-right">
+                            <span className="min-w-12 text-xs tabular-nums text-muted-foreground @min-[520px]:text-right">
                               {server.toolCount} {server.state !== "ready" && server.toolCount > 0 ? "cached " : ""}
                               {server.toolCount === 1 ? "tool" : "tools"}
                             </span>
@@ -280,7 +291,10 @@ export function McpPanel({ subPath }: { subPath: string }) {
         server={openServer}
         tools={tools}
         problems={problems}
-        onClose={() => setOpenId(null)}
+        onClose={() => {
+          setOpenId(null);
+          if (serverRoute) goToPanel();
+        }}
         onEdit={() => {
           if (!openServer) return;
           setEditing(openServer);
