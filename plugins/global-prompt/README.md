@@ -15,6 +15,7 @@ without the plugin, and edits made elsewhere show up here.
 - Drafts survive switching between files. Saving checks that the file did not
   change since you opened it, and offers to load the newer version or overwrite
   it.
-- The global file lives on the machine bb's server runs on. A project's file
+- The global file is stored once, on the machine bb's server runs on. The server
+  builds every thread's prompt, so it applies on every machine. A project's file
   lives on that project's machine, and is read and written there.
 - An empty file is ignored. Instructions are limited to 100,000 characters.

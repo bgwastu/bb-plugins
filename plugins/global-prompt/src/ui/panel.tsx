@@ -7,8 +7,8 @@ import { fieldClass, FolderIcon, GlobeIcon, outlineButton, SearchIcon } from "./
 
 const GLOBAL: Scope = { kind: "global" };
 
-function Item({ active, dirty, icon, title, detail, hover, onClick }: {
-  active: boolean; dirty: boolean; icon: React.ReactNode; title: string; detail: string; hover?: string; onClick(): void;
+function Item({ active, dirty, icon, title, hover, onClick }: {
+  active: boolean; dirty: boolean; icon: React.ReactNode; title: string; hover?: string; onClick(): void;
 }) {
   return (
     <button
@@ -16,13 +16,10 @@ function Item({ active, dirty, icon, title, detail, hover, onClick }: {
       title={hover}
       aria-current={active ? "true" : undefined}
       onClick={onClick}
-      className={`flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring ${active ? "bg-state-active" : "hover:bg-state-hover"}`}
+      className={`flex h-7 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-left text-xs transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring ${active ? "bg-state-active" : "hover:bg-state-hover"}`}
     >
-      <span className="grid size-7 shrink-0 place-items-center rounded-md border border-input text-muted-foreground">{icon}</span>
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-sm font-medium">{title}</span>
-        <span className="block truncate text-xs text-muted-foreground">{detail}</span>
-      </span>
+      <span className="shrink-0 text-muted-foreground">{icon}</span>
+      <span className="min-w-0 flex-1 truncate font-medium">{title}</span>
       {dirty && <span role="img" aria-label="Unsaved changes" className="size-1.5 shrink-0 rounded-full bg-amber-500" />}
     </button>
   );
@@ -68,21 +65,21 @@ export function InstructionsPanel() {
 
   return (
     <div className="flex h-full min-h-0 flex-col md:flex-row">
-      <aside className="hidden w-72 shrink-0 flex-col gap-3 border-r p-3 md:flex">
-        <Item active={selected.kind === "global"} dirty={dirtyOf(GLOBAL)} icon={<GlobeIcon />} title="Global" detail="Every agent, every project" onClick={() => setSelected(GLOBAL)} />
-        <div className="flex min-h-0 flex-1 flex-col gap-1.5">
+      <aside className="hidden w-52 shrink-0 flex-col gap-2 border-r p-2 md:flex">
+        <Item active={selected.kind === "global"} dirty={dirtyOf(GLOBAL)} icon={<GlobeIcon />} title="Global" hover="Every agent, in every project" onClick={() => setSelected(GLOBAL)} />
+        <div className="flex min-h-0 flex-1 flex-col gap-1">
           <div className="flex items-center justify-between px-2">
-            <h2 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Projects</h2>
-            {projects && <span className="text-xs tabular-nums text-muted-foreground">{projects.length}</span>}
+            <h2 className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Projects</h2>
+            {projects && <span className="text-[11px] tabular-nums text-muted-foreground">{projects.length}</span>}
           </div>
-          {projects && projects.length > 6 && (
+          {projects && projects.length > 8 && (
             <label className="relative block">
-              <span className="pointer-events-none absolute inset-y-0 left-2.5 flex items-center text-muted-foreground"><SearchIcon /></span>
-              <input type="search" value={filter} onChange={(event) => setFilter(event.target.value)} placeholder="Filter projects" aria-label="Filter projects" className={`${fieldClass} pl-8`} />
+              <span className="pointer-events-none absolute inset-y-0 left-2 flex items-center text-muted-foreground"><SearchIcon /></span>
+              <input type="search" value={filter} onChange={(event) => setFilter(event.target.value)} placeholder="Filter projects" aria-label="Filter projects" className={`${fieldClass} pl-7`} />
             </label>
           )}
           <nav aria-label="Project instructions" className="min-h-0 flex-1 space-y-0.5 overflow-y-auto overscroll-contain">
-            {!projects && !failure && [0, 1, 2].map((row) => <div key={row} className="h-11 rounded-md bg-state-hover/60 motion-safe:animate-pulse" />)}
+            {!projects && !failure && [0, 1, 2].map((row) => <div key={row} className="h-7 rounded-md bg-state-hover/60 motion-safe:animate-pulse" />)}
             {failure && (
               <div role="alert" className="space-y-2 px-2 text-xs text-destructive">
                 <p className="break-words">{failure}</p>
@@ -96,14 +93,14 @@ export function InstructionsPanel() {
               const scope: Scope = { kind: "project", projectId: row.id };
               return (
                 <Item key={row.id} active={selectedKey === keyOf(scope)} dirty={dirtyOf(scope)} icon={<FolderIcon />}
-                  title={row.name} detail={row.host ?? row.path} hover={row.path} onClick={() => setSelected(scope)} />
+                  title={row.name} hover={row.host ? `${row.host} · ${row.path}` : row.path} onClick={() => setSelected(scope)} />
               );
             })}
           </nav>
         </div>
       </aside>
 
-      <div className="border-b p-3 md:hidden">
+      <div className="border-b p-2 md:hidden">
         <select
           aria-label="Instructions to edit"
           value={selectedKey}

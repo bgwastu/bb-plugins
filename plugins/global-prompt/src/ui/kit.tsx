@@ -2,13 +2,13 @@
 // (bg-state-hover, border-input, ring-ring, …) keep it matching light and dark.
 import type { ReactNode } from "react";
 
-const BUTTON = "inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50";
+const BUTTON = "inline-flex h-7 shrink-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50";
 export const primaryButton = `${BUTTON} bg-foreground text-background hover:bg-foreground/90`;
 export const outlineButton = `${BUTTON} border border-input hover:bg-state-hover`;
 export const ghostButton = `${BUTTON} hover:bg-state-hover`;
-export const fieldClass = "h-8 w-full rounded-md border border-input bg-transparent px-2.5 text-xs placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
+export const fieldClass = "h-7 w-full rounded-md border border-input bg-transparent px-2 text-xs placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
 
-function Glyph({ className = "size-4", children }: { className?: string; children: ReactNode }) {
+function Glyph({ className = "size-3.5", children }: { className?: string; children: ReactNode }) {
   return (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden>
       {children}
@@ -29,7 +29,7 @@ export const CheckIcon = () => (
   <Glyph className="size-3"><path d="M20 6 9 17l-5-5" /></Glyph>
 );
 export const AlertIcon = () => (
-  <Glyph className="mt-0.5 size-4 shrink-0"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></Glyph>
+  <Glyph className="mt-px size-3.5 shrink-0"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></Glyph>
 );
 export const SpinnerIcon = () => (
   <Glyph className="size-3 motion-safe:animate-spin"><path d="M21 12a9 9 0 1 1-6.219-8.56" /></Glyph>

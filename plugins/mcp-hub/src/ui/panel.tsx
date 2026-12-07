@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { experimental_Icon as Icon, useBbNavigate } from "@get-bb/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -11,17 +11,21 @@ import { ServerFormDialog } from "./server-form.js";
 import { ToolTestDialog } from "./tool-test.js";
 import { ServerStatus, serverTarget } from "./server-status.js";
 
-function OAuthCallback({ subPath, onDone }: { subPath: string; onDone(): void }) {
+function OAuthCallback({ onDone }: { onDone(): void }) {
   const rpc = useApi();
   const [message, setMessage] = useState("Finishing sign-in…");
   const [failed, setFailed] = useState(false);
+  // The provider's redirect puts ?code&state in the browser URL; the panel's `subPath` is the path only.
+  // Read once and run once: success strips the code from the URL, so a second run would find none.
+  const params = useRef(new URLSearchParams(window.location.search));
+  const started = useRef(false);
 
   useEffect(() => {
-    const query = subPath.split("?")[1] ?? "";
-    const params = new URLSearchParams(query);
-    const code = params.get("code");
-    const state = params.get("state");
-    const error = params.get("error_description") ?? params.get("error");
+    if (started.current) return;
+    started.current = true;
+    const code = params.current.get("code");
+    const state = params.current.get("state");
+    const error = params.current.get("error_description") ?? params.current.get("error");
 
     void (async () => {
       if (error) {
@@ -60,7 +64,7 @@ function OAuthCallback({ subPath, onDone }: { subPath: string; onDone(): void })
         setMessage(errorText(caught));
       }
     })();
-  }, [rpc, subPath, onDone]);
+  }, [rpc, onDone]);
 
   return (
     <div className="flex h-full items-center justify-center p-6">
@@ -91,7 +95,7 @@ export function McpPanel({ subPath }: { subPath: string }) {
   const addingFromMenu = subPath === "add";
 
   if (subPath.startsWith("oauth/callback")) {
-    return <OAuthCallback subPath={subPath} onDone={goToPanel} />;
+    return <OAuthCallback onDone={goToPanel} />;
   }
 
   const servers = snapshot?.servers ?? [];
