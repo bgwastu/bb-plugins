@@ -15,6 +15,7 @@
     "skipLibCheck": true
   },
   "include": [
-    "server.ts"
+    "server.ts",
+    "app.tsx"
   ]
 }

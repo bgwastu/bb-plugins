@@ -1,6 +1,5 @@
-// bb shows the composer's microphone button only while a voice AI service is
-// selected for the `voice` task. Selecting "off" removes the button and stops
-// transcription, so this plugin keeps that one setting on "off".
+// Selecting "off" for the `voice` task stops transcription but does not hide the microphone
+// (app.tsx does that), so this keeps that one setting on "off".
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 
 export default function definePlugin(bb: BbPluginApi): void {
