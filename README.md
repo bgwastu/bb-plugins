@@ -5,7 +5,6 @@ A collection of plugins for [BB](https://getbb.app).
 ## Plugins
 
 - `bell`
-- `global-prompt` (edit the global and per-project `AGENTS.md` that bb appends to every agent's system prompt)
 - `mcp-hub` (one MCP server list for every harness)
 - `skills-manager` (skill inventory grouped by owner, with editing and registry access)
 - `mise`

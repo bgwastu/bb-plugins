@@ -10,7 +10,6 @@
     { "name": "usagi", "source": "./plugins/usagi" },
     { "name": "mcp-hub", "source": "./plugins/mcp-hub" },
     { "name": "skills-manager", "source": "./plugins/skills-manager" },
-    { "name": "no-voice", "source": "./plugins/no-voice" },
-    { "name": "global-prompt", "source": "./plugins/global-prompt" }
+    { "name": "no-voice", "source": "./plugins/no-voice" }
   ]
 }
