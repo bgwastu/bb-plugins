@@ -5,10 +5,18 @@ import { useMemo } from "react";
 import { useRpc } from "@get-bb/plugin-sdk/app";
 import type { McpContract } from "../../contract.js";
 
+/** The RPC wire is JSON, where `undefined` is not a value: `{ threadId: undefined }` fails input validation. */
+function withoutUndefined<T>(input: T): T {
+  return JSON.parse(JSON.stringify(input)) as T;
+}
+
 export function useApi() {
-  const rpc = useRpc<McpContract>();
-  return useMemo(
-    () => ({
+  const client = useRpc<McpContract>();
+  return useMemo(() => {
+    const rpc = {
+      call: ((method: string, input: unknown) => client.call(method as never, withoutUndefined(input) as never)) as typeof client.call,
+    };
+    return {
       snapshot: (input: { origin?: string }) => rpc.call("snapshot", input),
       serverCreate: (input: Parameters<typeof rpc.call<"server_create">>[1]) =>
         rpc.call("server_create", input),
@@ -27,9 +35,8 @@ export function useApi() {
       calls: (input: { serverId: string; limit: number }) => rpc.call("calls", input),
       restartThread: (input: { threadId: string; interrupt: boolean }) =>
         rpc.call("restart_thread", input),
-    }),
-    [rpc],
-  );
+    };
+  }, [client]);
 }
 
 export type Api = ReturnType<typeof useApi>;

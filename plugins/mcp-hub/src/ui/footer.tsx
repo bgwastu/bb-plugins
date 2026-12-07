@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { experimental_Icon as Icon, useBbNavigate, useComposer } from "@get-bb/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
+import { COARSE_POINTER_PROMPT_ACTION_BUTTON_CLASS } from "@/components/ui/coarse-pointer-sizing";
 import { Switch } from "@/components/ui/switch";
 import { errorText, useSnapshot } from "./data.js";
 import { useApi } from "./rpc.js";
@@ -18,12 +19,12 @@ export function McpComposerAction() {
       type="button"
       variant="outline"
       size="sm"
-      className="h-6 shrink-0 gap-1 px-1.5 focus-visible:ring-2 [&_svg]:size-3.5"
+      className={`shrink-0 gap-1.5 ${COARSE_POINTER_PROMPT_ACTION_BUTTON_CLASS}`}
       aria-label={connected === undefined ? "MCP servers" : `MCP servers, ${connected} connected`}
       aria-haspopup="dialog"
       onClick={() => composer.experimental_openPopup(MCP_POPUP_ID)}
     >
-      <Icon name="mcp-hub/mcp" className="size-3.5" aria-hidden />
+      <Icon name="mcp-hub/mcp" className="size-4" aria-hidden />
       <span aria-hidden className="tabular-nums text-muted-foreground">{connected ?? "–"}</span>
     </Button>
   );
@@ -37,7 +38,6 @@ export function McpComposerPopup() {
   const [pending, setPending] = useState<string[]>([]);
   const [message, setMessage] = useState("");
   const [failure, setFailure] = useState("");
-  const [applying, setApplying] = useState(false);
   const servers = snapshot?.servers ?? [];
   const threadId = composer.scope.kind === "new-thread" ? null : composer.scope.threadId;
 
@@ -46,37 +46,33 @@ export function McpComposerPopup() {
     navigate.toPluginPanel("mcp-hub", subPath ? { subPath } : undefined);
   }
 
+  // Restarting a thread while the popup is open dismisses it, so the restart waits until the popup closes.
+  // The ref keeps the cleanup on unmount only; an effect keyed on `rpc` would fire on any identity change.
+  const changed = useRef(false);
+  const restart = useRef<() => void>(() => undefined);
+  restart.current = () => {
+    if (!changed.current || !threadId) return;
+    changed.current = false;
+    void rpc.restartThread({ threadId, interrupt: false }).catch(() => undefined);
+  };
+  useEffect(() => () => restart.current(), []);
+
   async function toggle(id: string, enabled: boolean): Promise<void> {
+    if (pending.includes(id)) return;
     setPending((ids) => [...ids, id]);
     setFailure("");
     setMessage("");
     try {
-      const { application } = await rpc.serverEnabled({ id, enabled, threadId: threadId ?? undefined });
-      if (application?.deferred) setMessage("Applies after this turn.");
-      else if (application?.restarted) setMessage("Applies on the next message.");
-      else if (application) setFailure("Could not refresh this thread.");
+      await rpc.serverEnabled({ id, enabled });
+      if (threadId) {
+        changed.current = true;
+        setMessage("Applies on the next message.");
+      }
     } catch (caught) {
       setFailure(errorText(caught));
     } finally {
       await refresh();
       setPending((ids) => ids.filter((pendingId) => pendingId !== id));
-    }
-  }
-
-  async function apply(): Promise<void> {
-    if (!threadId) return;
-    setApplying(true);
-    setFailure("");
-    setMessage("");
-    try {
-      const result = await rpc.restartThread({ threadId, interrupt: false });
-      if (result.deferred) setMessage("Applies after this turn.");
-      else if (result.restarted) setMessage("Applies on the next message.");
-      else setFailure("Could not refresh this thread.");
-    } catch (caught) {
-      setFailure(errorText(caught));
-    } finally {
-      setApplying(false);
     }
   }
 
@@ -98,7 +94,7 @@ export function McpComposerPopup() {
               <span className={`size-1.5 shrink-0 rounded-full ${state.dot}`}
                 role="img" aria-label={state.label} title={server.error ?? state.label} />
               <span className="min-w-0 flex-1 truncate text-xs" title={server.name}>{server.name}</span>
-              <Switch checked={server.enabled} disabled={busy}
+              <Switch checked={server.enabled} aria-busy={busy}
                 onCheckedChange={(enabled) => void toggle(server.id, enabled)}
                 aria-label={`Enable ${server.name} for all threads`} />
             </div>
@@ -114,13 +110,6 @@ export function McpComposerPopup() {
           >
             {snapshot && servers.length === 0 ? "Add server" : "Manage servers"}
           </Button>
-          {threadId && failure && (
-            <Button variant="ghost" size="sm" className="h-7 px-2" disabled={applying || pending.length > 0}
-              onClick={() => void apply()}
-            >
-              {applying ? "Applying…" : "Retry applying"}
-            </Button>
-          )}
         </div>
       </footer>
     </div>

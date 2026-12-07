@@ -525,6 +525,8 @@ export function createHub(bb: BbPluginApi, deps: HubDeps): Hub {
     },
 
     async restartThread(threadId, interrupt) {
+      // A switch that was just turned on is still listing its tools; stopping now would build the next session without them.
+      await Promise.allSettled([...refreshes.values()].map((entry) => entry.current));
       return restarter.apply(threadId, interrupt);
     },
     dispose() {
