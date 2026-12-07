@@ -35,6 +35,7 @@ function SkillsPanel() {
   const selectAll = useRef<HTMLInputElement>(null);
   const removalDialog = useRef<HTMLDialogElement>(null);
   const detail = useRef<HTMLDivElement>(null);
+  const dirty = useRef(false);
   const [search, setSearch] = useState("");
   const [source, setSource] = useState("");
   const [provider, setProvider] = useState("");
@@ -151,8 +152,19 @@ function SkillsPanel() {
     if (!confirmation.length && removalDialog.current?.open) removalDialog.current?.close();
   }, [confirmation.length]);
 
+  useEffect(() => {
+    const warn = (event: BeforeUnloadEvent) => { if (dirty.current) event.preventDefault(); };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, []);
+
+  /** True when it is fine to leave the open skill: nothing unsaved, or the user agrees to drop it. */
+  function discardOk(): boolean {
+    return !dirty.current || window.confirm("Discard your unsaved changes to SKILL.md?");
+  }
+
   function changeTab(next: SkillsTab): void {
-    if (view === next) return;
+    if (view === next || !discardOk()) return;
     setView(next);
     setSelectedId("");
     setChecked(new Set());
@@ -180,6 +192,7 @@ function SkillsPanel() {
   }
 
   function changeWorkspace(next: Workspace): void {
+    if (!discardOk()) return;
     setWorkspace(next);
     setSelectedId("");
     setChecked(new Set());
@@ -339,9 +352,9 @@ function SkillsPanel() {
               {selected && workspace && (
                 <div ref={detail} tabIndex={-1} className="min-w-0 lg:sticky lg:top-0 lg:order-2">
                   <SkillDetail key={`${workspaceKey}:${selected.id}`}
-                    skill={selected} owner={selected.pluginId && selected.providers.length === 0 ? owners.get(selected.pluginId) : undefined}
+                    skill={selected} dirtyRef={dirty} owner={selected.pluginId && selected.providers.length === 0 ? owners.get(selected.pluginId) : undefined}
                     origin={originOf(selected, owners)} workspace={workspace} onChange={reloadInventory}
-                    onClose={() => setSelectedId((current) => current === selected.id ? "" : current)} />
+                    onClose={() => { if (discardOk()) setSelectedId((current) => current === selected.id ? "" : current); }} />
                 </div>
               )}
               <section aria-label={userView ? "User skills" : "Built-in and plugin skills"} className="min-w-0 overflow-hidden rounded-md border">
@@ -388,7 +401,7 @@ function SkillsPanel() {
                           </span>
                         )}
                         <button className="grid min-h-8 min-w-0 flex-1 items-center gap-x-2 rounded px-1.5 py-1 text-left hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-pressed:bg-muted sm:grid-cols-[minmax(0,1fr)_minmax(0,11rem)_auto]"
-                          onClick={() => setSelectedId(skill.id)} aria-pressed={selected?.id === skill.id}>
+                          onClick={() => { if (skill.id === selectedId || discardOk()) setSelectedId(skill.id); }} aria-pressed={selected?.id === skill.id}>
                           <span className="block truncate text-sm font-medium" title={skill.description ?? skill.name}>{skill.name}</span>
                           <span className="block truncate text-xs text-muted-foreground" title={origin}>{origin}</span>
                           <Icon name="ChevronRight" className="hidden size-3 text-muted-foreground sm:inline" aria-hidden />

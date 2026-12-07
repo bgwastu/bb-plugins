@@ -9,10 +9,11 @@ import {
 } from "./audio-player";
 
 type SoundKey = "sound" | "workflowSound" | "failSound";
-const SOUND_ROWS: Array<{ key: SoundKey; label: string }> = [
-  { key: "sound", label: "Main turn" },
-  { key: "workflowSound", label: "Workflow" },
-  { key: "failSound", label: "Failure" },
+// `gate` is the toggle the server checks before it rings that sound (server.ts).
+const SOUND_ROWS: Array<{ key: SoundKey; label: string; gate: string; gateLabel: string }> = [
+  { key: "sound", label: "Main turn", gate: "onIdle", gateLabel: "Chime on turn finish" },
+  { key: "workflowSound", label: "Workflow", gate: "chimeOnWorkflow", gateLabel: "Chime on workflow / subagent" },
+  { key: "failSound", label: "Failure", gate: "onFailed", gateLabel: "Chime on turn failed" },
 ];
 const GROUPS: Record<string, string> = {
   alert: "Alerts", "bip-bop": "Bip-bops", nope: "Failures",
@@ -45,39 +46,56 @@ function BellSettingsSection() {
     });
   }, [values?.sound, values?.workflowSound, values?.failSound]);
 
+  const [problem, setProblem] = useState("");
+
   const updateSound = async (key: SoundKey, value: string) => {
+    const previous = sounds[key];
     setSounds((current) => ({ ...current, [key]: value }));
+    setProblem("");
     try {
       await rpc.call("bell_update_settings", { [key]: value });
     } catch {
-      // The host settings form remains the source of truth if an inline save fails.
+      setSounds((current) => ({ ...current, [key]: previous }));
+      setProblem("Could not save that sound. Try again.");
     }
   };
 
   const preview = async (value: string) => {
     const volume = Number.parseFloat(String(values?.volume ?? "0.8"));
-    await playBellSound(value, Number.isFinite(volume) ? Math.max(0, Math.min(1, volume)) : 0.8);
+    setProblem("");
+    try {
+      await playBellSound(value, Number.isFinite(volume) ? Math.max(0, Math.min(1, volume)) : 0.8);
+    } catch {
+      setProblem("The browser blocked the sound. Click anywhere on the page, then try again.");
+    }
   };
 
   return (
     <div className="space-y-2 pt-1">
-      {SOUND_ROWS.map(({ key, label }) => (
-        <div key={key} className="flex items-center gap-3 rounded-md border border-border/60 px-3 py-2">
-          <span className="w-36 shrink-0 text-sm font-medium">{label}</span>
-          <select
-            value={sounds[key]}
-            onChange={(event) => void updateSound(key, event.target.value)}
-            disabled={(key === "workflowSound" && values?.onIdle !== true) || (key === "failSound" && values?.onFailed !== true)}
-            className="min-w-0 flex-1 rounded-md border border-input bg-background px-3 py-2 text-sm disabled:cursor-not-allowed disabled:opacity-50"
-            aria-label={label + " sound"}
-          >
-            <SoundOptions />
-          </select>
-          <button type="button" onClick={() => void preview(sounds[key])} disabled={(key === "workflowSound" && values?.onIdle !== true) || (key === "failSound" && values?.onFailed !== true)} className="inline-flex size-9 shrink-0 items-center justify-center rounded-md border border-border text-sm hover:bg-muted/50 disabled:cursor-not-allowed disabled:opacity-40" aria-label={`Play ${label} sound`} title={`Play ${label} sound`}>
-            <span aria-hidden="true">▶</span>
-          </button>
-        </div>
-      ))}
+      {SOUND_ROWS.map(({ key, label, gate, gateLabel }) => {
+        const off = values?.[gate] === false;
+        return (
+          <div key={key} className="flex items-center gap-3 rounded-md border border-border/60 px-3 py-2">
+            <div className="w-36 shrink-0">
+              <span className="text-sm font-medium">{label}</span>
+              {off && <p className="text-xs text-muted-foreground">Off: turn on “{gateLabel}”</p>}
+            </div>
+            <select
+              value={sounds[key]}
+              onChange={(event) => void updateSound(key, event.target.value)}
+              disabled={off}
+              className="min-w-0 flex-1 rounded-md border border-input bg-background px-3 py-2 text-sm disabled:cursor-not-allowed disabled:opacity-50"
+              aria-label={label + " sound"}
+            >
+              <SoundOptions />
+            </select>
+            <button type="button" onClick={() => void preview(sounds[key])} disabled={off} className="inline-flex size-9 shrink-0 items-center justify-center rounded-md border border-border text-sm hover:bg-muted/50 disabled:cursor-not-allowed disabled:opacity-40" aria-label={`Play ${label} sound`} title={`Play ${label} sound`}>
+              <span aria-hidden="true">▶</span>
+            </button>
+          </div>
+        );
+      })}
+      {problem && <p role="alert" className="text-xs text-destructive">{problem}</p>}
     </div>
   );
 }

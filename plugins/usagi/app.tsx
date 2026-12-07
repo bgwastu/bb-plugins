@@ -239,12 +239,21 @@ function UsagiDashboardPage() {
             ))}
           </div>
         ) : filteredAccounts.length === 0 ? (
-          <div className="rounded-lg border border-dashed border-border p-8 text-center">
+          <div className="space-y-2 rounded-lg border border-dashed border-border p-8 text-center">
             <p className="text-xs text-muted-foreground">
               {searchQuery
                 ? `No accounts found matching "${searchQuery}".`
-                : "No accounts found for this provider filter."}
+                : selectedProvider !== "all"
+                  ? "No accounts found for this provider filter."
+                  : error
+                    ? "Usage could not be loaded. Check the endpoint in the plugin settings."
+                    : "Usagi has no accounts to show yet."}
             </p>
+            {error && !board ? (
+              <Button variant="outline" size="sm" onClick={refetch} disabled={refreshing}>
+                {refreshing ? "Trying…" : "Try again"}
+              </Button>
+            ) : null}
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4">
@@ -266,7 +275,7 @@ function UsagiDashboardPage() {
 
 /** Homepage Section */
 function UsagiHomepageSection() {
-  const { board, icons, loading } = useUsagiBoard();
+  const { board, icons, loading, error } = useUsagiBoard();
   const { values: settingsValues } = useSettings();
   const navigate = useBbNavigate();
   const accounts = board?.accounts ?? [];
@@ -304,6 +313,11 @@ function UsagiHomepageSection() {
         </button>
       </div>
 
+      {previewAccounts.length === 0 && (
+        <p className="mt-2.5 text-xs text-muted-foreground">
+          {error ? "Usage could not be loaded. Check the Usagi plugin settings." : "No accounts reporting yet."}
+        </p>
+      )}
       <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
         {previewAccounts.map((item) => {
           const acc = item.account;
@@ -347,7 +361,7 @@ function UsagiHomepageSection() {
 
 /** Thread Right Panel View */
 function UsagiThreadPanel() {
-  const { board, icons, loading, refreshing, refetch } = useUsagiBoard();
+  const { board, icons, loading, refreshing, error, refetch } = useUsagiBoard();
   const [filter, setFilter] = useState("");
   const accounts = board?.accounts ?? [];
 
@@ -394,6 +408,12 @@ function UsagiThreadPanel() {
         />
       </div>
 
+      {loading && !board && <p role="status" className="text-xs text-muted-foreground">Loading quotas…</p>}
+      {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+      {board && filtered.length === 0 && (
+        <p className="text-xs text-muted-foreground">{filter ? "No accounts match." : "No accounts reporting yet."}</p>
+      )}
+
       <div className="space-y-2 overflow-y-auto">
         {filtered.map((item) => (
           <AccountTile
@@ -411,22 +431,24 @@ function UsagiThreadPanel() {
 
 /** Plugin Settings Section */
 function UsagiSettingsSection() {
-  const { board, loading, refetch } = useUsagiBoard();
+  const { board, loading, refreshing, error, refetch } = useUsagiBoard();
   return (
     <div className="space-y-2.5 rounded-lg border border-border p-3 text-xs text-muted-foreground">
-      <div className="flex items-center justify-between">
-        <div>
+      <div className="flex items-center justify-between gap-2">
+        <div className="min-w-0">
           <h4 className="font-semibold text-foreground">Usagi Service Status</h4>
-          <p className="text-xs">
-            {board
-              ? `Connected · ${board.accounts.length} accounts reporting live`
-              : loading
-                ? "Connecting..."
-                : "Unable to reach Usagi API"}
+          <p role="status" className={cn("break-words text-xs", error && "text-destructive")}>
+            {error
+              ? `Unable to reach Usagi: ${error}`
+              : board
+                ? `Connected · ${board.accounts.length} accounts reporting live`
+                : loading
+                  ? "Connecting..."
+                  : "Not connected yet"}
           </p>
         </div>
-        <Button variant="outline" size="sm" onClick={refetch}>
-          Test Connection
+        <Button variant="outline" size="sm" className="shrink-0" onClick={refetch} disabled={refreshing}>
+          {refreshing ? "Testing…" : "Test Connection"}
         </Button>
       </div>
     </div>

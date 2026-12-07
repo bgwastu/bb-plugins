@@ -11,7 +11,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import type { CallView, ServerView, ToolProblem, ToolView } from "../../contract.js";
-import { errorText } from "./data.js";
+import { connectServer, errorText } from "./data.js";
 import { useApi } from "./rpc.js";
 import { ServerStatus, serverTarget } from "./server-status.js";
 
@@ -116,12 +116,7 @@ export function ServerDetail(props: {
               size="sm"
               variant={server.state === "ready" ? "outline" : "default"}
               disabled={busy || server.refreshing || !server.enabled}
-              onClick={() =>
-                void act(async () => {
-                  const result = await rpc.serverConnect({ id: server.id, origin: window.location.origin });
-                  if (result.error && !result.authorizationUrl) throw new Error(result.error);
-                })
-              }
+              onClick={() => void act(() => connectServer(rpc, server.id))}
             >
               {server.state === "needs-auth" ? "Sign in" : server.state === "ready" ? "Reconnect" : "Connect"}
             </Button>
@@ -164,16 +159,6 @@ export function ServerDetail(props: {
           {server.error ? (
             <div className="rounded-md border border-amber-500/40 bg-amber-500/5 p-2.5 text-xs">
               <p className="text-amber-700 dark:text-amber-400">{server.error}</p>
-              {server.authorizationUrl ? (
-                <a
-                  className="mt-1 inline-block underline underline-offset-2"
-                  href={server.authorizationUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  Finish signing in
-                </a>
-              ) : null}
             </div>
           ) : null}
 

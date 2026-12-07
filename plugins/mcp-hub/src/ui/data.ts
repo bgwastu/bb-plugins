@@ -2,12 +2,22 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRealtime, useRealtimeConnectionState } from "@get-bb/plugin-sdk/app";
 import { MCP_CHANGED, type Snapshot } from "../../contract.js";
-import { useApi } from "./rpc.js";
+import { useApi, type Api } from "./rpc.js";
 
 /** The browser origin, which is where the OAuth redirect must land. */
 export function currentOrigin(): string | undefined {
   if (typeof window === "undefined") return undefined;
   return window.location.origin.startsWith("http") ? window.location.origin : undefined;
+}
+
+/** Connect a server; one that needs a sign-in takes the user straight to the provider. */
+export async function connectServer(rpc: Api, id: string): Promise<void> {
+  const result = await rpc.serverConnect({ id, ...(currentOrigin() ? { origin: currentOrigin() } : {}) });
+  if (result.authorizationUrl) {
+    window.location.assign(result.authorizationUrl);
+    return;
+  }
+  if (result.error) throw new Error(result.error);
 }
 
 export function errorText(error: unknown): string {

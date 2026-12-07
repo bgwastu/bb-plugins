@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type MutableRefObject } from "react";
 import { useBbNavigate, useSdk } from "@get-bb/plugin-sdk/app";
 import { type Plugin, type Skill, providerLabel } from "./inventory.js";
 import { buttonClass, errorClass, fieldClass, mutedClass, errorMessage } from "./styles.js";
@@ -8,11 +8,13 @@ export interface Workspace {
   environmentId: string | null;
 }
 
-export function SkillDetail({ skill, owner, origin, workspace, onChange, onClose }: {
+export function SkillDetail({ skill, owner, origin, workspace, dirtyRef, onChange, onClose }: {
   skill: Skill;
   owner?: Plugin;
   origin: string;
   workspace: Workspace;
+  /** Tells the panel whether leaving this skill would lose an unsaved draft. */
+  dirtyRef: MutableRefObject<boolean>;
   onChange: () => void;
   onClose: () => void;
 }) {
@@ -59,6 +61,12 @@ export function SkillDetail({ skill, owner, origin, workspace, onChange, onClose
       });
     return () => controller.abort();
   }, [sdk, projectId, environmentId, skillId, path, retry]);
+
+  const dirty = draft !== null && draft !== content?.content;
+  useEffect(() => {
+    dirtyRef.current = dirty;
+    return () => { dirtyRef.current = false; };
+  }, [dirty, dirtyRef]);
 
   async function save(): Promise<void> {
     if (!skill.manageable || draft === null || !content || path !== "SKILL.md") return;

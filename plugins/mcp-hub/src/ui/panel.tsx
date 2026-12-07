@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import type { ServerView, ToolProblem, ToolView } from "../../contract.js";
-import { currentOrigin, errorText, useSnapshot } from "./data.js";
+import { connectServer, currentOrigin, errorText, useSnapshot } from "./data.js";
 import { useApi } from "./rpc.js";
 import { ServerDetail } from "./server-detail.js";
 import { ServerFormDialog } from "./server-form.js";
@@ -116,6 +116,18 @@ export function McpPanel({ subPath }: { subPath: string }) {
     try {
       await rpc.serverEnabled({ id: server.id, enabled });
       await refresh();
+    } catch (caught) {
+      setFeedback({ text: errorText(caught), error: true });
+    } finally {
+      setBusy((ids) => ids.filter((id) => id !== server.id));
+    }
+  }
+
+  async function signIn(server: ServerView): Promise<void> {
+    setBusy((ids) => [...ids, server.id]);
+    setFeedback(null);
+    try {
+      await connectServer(rpc, server.id);
     } catch (caught) {
       setFeedback({ text: errorText(caught), error: true });
     } finally {
@@ -238,6 +250,13 @@ export function McpPanel({ subPath }: { subPath: string }) {
                       </span>
                       <Icon name="ChevronRight" className="size-4 shrink-0 text-muted-foreground" aria-hidden />
                     </button>
+                    {server.enabled && server.state === "needs-auth" && (
+                      <Button size="sm" className="shrink-0" disabled={busy.includes(server.id)}
+                        onClick={() => void signIn(server)}
+                      >
+                        Sign in
+                      </Button>
+                    )}
                     <Switch checked={server.enabled} disabled={busy.includes(server.id)}
                       onCheckedChange={(checked) => void toggle(server, checked)}
                       aria-label={`${server.name} on`} />
