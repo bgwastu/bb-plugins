@@ -5,9 +5,12 @@ import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { contract } from "../../contract.js";
 import type { Hub } from "./hub.js";
 
-export function registerRpc(bb: BbPluginApi, hub: Hub): void {
+export function registerRpc(bb: BbPluginApi, hub: Hub, noteOrigin: (origin?: string) => void = () => undefined): void {
   bb.rpc.register(contract, {
-    snapshot: (input) => hub.snapshot(input.origin),
+    snapshot: (input) => {
+      noteOrigin(input.origin);
+      return hub.snapshot(input.origin);
+    },
 
     server_create: (input) => hub.createServer(input, input.origin),
     server_update: (input) => hub.updateServer(input, input.origin),
@@ -18,7 +21,13 @@ export function registerRpc(bb: BbPluginApi, hub: Hub): void {
       return { application: await hub.restartThread(input.threadId, false) };
     },
 
-    server_connect: (input) => hub.connect(input.id, input.origin),
+    server_connect: async (input) => {
+      noteOrigin(input.origin);
+      // Asking to connect a server that is off means "turn it on": a dead
+      // button that waits for the switch first is the worse answer.
+      await hub.setServerEnabled(input.id, true);
+      return hub.connect(input.id, input.origin);
+    },
     refresh_tools: async (input) => {
       if (!input.id) return hub.syncAll(input.origin);
       const result = await hub.syncById(input.id, input.origin);

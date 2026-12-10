@@ -4,17 +4,20 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import type { ServerView, ToolProblem, ToolView } from "../../contract.js";
-import { connectServer, currentOrigin, errorText, useSnapshot } from "./data.js";
+import { currentOrigin, errorText, useConnect, useSnapshot } from "./data.js";
 import { useApi } from "./rpc.js";
 import { ServerDetail } from "./server-detail.js";
 import { ServerFormDialog } from "./server-form.js";
 import { ToolTestDialog } from "./tool-test.js";
-import { ServerStatus, serverTarget } from "./server-status.js";
+import { nextAction, plural, serverState, serverTarget, toolCountLabel } from "./server-status.js";
 
-function OAuthCallback({ onDone }: { onDone(): void }) {
+function OAuthCallback({ onDone }: { onDone(serverId?: string): void }) {
   const rpc = useApi();
+  const [phase, setPhase] = useState<"working" | "done" | "failed">("working");
   const [message, setMessage] = useState("Finishing sign-in…");
-  const [failed, setFailed] = useState(false);
+  const [serverId, setServerId] = useState<string | null>(null);
+  const { snapshot } = useSnapshot();
+  const { run, pending, notice } = useConnect(rpc, () => undefined);
   // The provider's redirect puts ?code&state in the browser URL; the panel's `subPath` is the path only.
   // Read once and run once: success strips the code from the URL, so a second run would find none.
   const params = useRef(new URLSearchParams(window.location.search));
@@ -26,56 +29,70 @@ function OAuthCallback({ onDone }: { onDone(): void }) {
     const code = params.current.get("code");
     const state = params.current.get("state");
     const error = params.current.get("error_description") ?? params.current.get("error");
+    // Strip the code from the URL at once so a reload never replays it.
+    window.history.replaceState(null, "", window.location.pathname);
 
     void (async () => {
-      if (error) {
-        setFailed(true);
-        setMessage(`The provider refused the sign-in: ${error}`);
-        return;
-      }
-      if (!code) {
-        setFailed(true);
-        setMessage("This sign-in link has no authorization code.");
-        return;
-      }
+      const fail = (text: string) => { setPhase("failed"); setMessage(text); };
       try {
         const found = state ? await rpc.oauthResolve({ state }) : { id: null };
-        if (!found.id) {
-          setFailed(true);
-          setMessage("This sign-in was already finished, or it belongs to another BB server.");
-          return;
-        }
-        const result = await rpc.oauthComplete({
-          id: found.id,
-          code,
-          ...(currentOrigin() ? { origin: currentOrigin() } : {}),
-        });
-        if (result.error) {
-          setFailed(true);
-          setMessage(result.error);
-          return;
-        }
-        setMessage(`Connected. ${result.tools} tool${result.tools === 1 ? "" : "s"} found.`);
-        // Strip the code from the URL so a refresh does not replay it.
-        window.history.replaceState(null, "", window.location.pathname);
-        setTimeout(onDone, 700);
+        if (found.id) setServerId(found.id);
+        if (error) return fail(error === "access_denied" ? "The sign-in was cancelled." : `The provider refused the sign-in: ${error}`);
+        if (!code) return fail("This sign-in link has no authorization code.");
+        if (!found.id) return fail("This sign-in already finished or expired. Start it again from the server.");
+        const result = await rpc.oauthComplete({ id: found.id, code, ...(currentOrigin() ? { origin: currentOrigin() } : {}) });
+        if (result.error) return fail(result.error);
+        setPhase("done");
+        setMessage(`Connected · ${plural(result.tools, "tool")} ready for agents.`);
+        setTimeout(() => onDone(found.id ?? undefined), 1200);
       } catch (caught) {
-        setFailed(true);
-        setMessage(errorText(caught));
+        fail(errorText(caught));
       }
     })();
   }, [rpc, onDone]);
 
+  const server = snapshot?.servers.find((entry) => entry.id === serverId) ?? null;
   return (
     <div className="flex h-full items-center justify-center p-6">
-      <div className="max-w-sm space-y-3 text-center">
-        <p role={failed ? "alert" : "status"} className={`text-sm ${failed ? "text-destructive" : ""}`}>{message}</p>
-        <Button variant="outline" size="sm" onClick={onDone}>
-          Back to servers
-        </Button>
+      <div className="w-full max-w-sm space-y-4 rounded-lg border bg-card p-5 text-center">
+        <div className={`mx-auto flex size-10 items-center justify-center rounded-full ${
+          phase === "done" ? "bg-emerald-500/10 text-emerald-600" : phase === "failed" ? "bg-destructive/10 text-destructive" : "bg-muted text-muted-foreground"}`}>
+          <Icon name={phase === "done" ? "Check" : phase === "failed" ? "AlertTriangle" : "mcp-hub/mcp"} fallback="mcp-hub/mcp"
+            className={`size-5 ${phase === "working" ? "motion-safe:animate-pulse" : ""}`} aria-hidden />
+        </div>
+        <div className="space-y-1">
+          <h1 className="text-sm font-semibold">
+            {server ? server.name : "MCP sign-in"}
+          </h1>
+          <p role={phase === "failed" ? "alert" : "status"}
+            className={`text-sm ${phase === "failed" ? "text-destructive" : "text-muted-foreground"}`}>
+            {notice?.text ?? message}
+          </p>
+        </div>
+        <div className="flex justify-center gap-2">
+          {phase === "failed" && server && (
+            <Button size="sm" disabled={pending !== null} onClick={() => void run(server)}>
+              {pending ? "Opening…" : "Try again"}
+            </Button>
+          )}
+          <Button variant={phase === "failed" ? "outline" : "ghost"} size="sm" onClick={() => onDone(serverId ?? undefined)}>
+            {phase === "done" ? "Continue" : "Back to servers"}
+          </Button>
+        </div>
       </div>
     </div>
   );
+}
+
+const GROUPS = [
+  { id: "attention", title: "Needs attention" },
+  { id: "on", title: "On" },
+  { id: "off", title: "Off" },
+] as const;
+
+function groupOf(server: ServerView): (typeof GROUPS)[number]["id"] {
+  if (nextAction(server)) return "attention";
+  return server.enabled ? "on" : "off";
 }
 
 export function McpPanel({ subPath }: { subPath: string }) {
@@ -86,12 +103,15 @@ export function McpPanel({ subPath }: { subPath: string }) {
   const [formOpen, setFormOpen] = useState(false);
   const [openId, setOpenId] = useState<string | null>(null);
   const [testing, setTesting] = useState<{ server: ServerView; tool: string | null } | null>(null);
-  const [busy, setBusy] = useState<string[]>([]);
+  const [toggling, setToggling] = useState<string[]>([]);
   const [query, setQuery] = useState("");
-  const [statusFilter, setStatusFilter] = useState("all");
   const [refreshing, setRefreshing] = useState(false);
-  const [feedback, setFeedback] = useState<{ text: string; error: boolean } | null>(null);
-  const goToPanel = useCallback(() => navigate.toPluginPanel("mcp-hub", { replace: true }), [navigate]);
+  const onChanged = useCallback(() => void refresh(), [refresh]);
+  const connect = useConnect(rpc, onChanged);
+  const goToPanel = useCallback((serverId?: string) => navigate.toPluginPanel("mcp-hub", {
+    replace: true,
+    ...(serverId ? { subPath: `servers/${encodeURIComponent(serverId)}` } : {}),
+  }), [navigate]);
   const addingFromMenu = subPath === "add";
   const serverRoute = subPath.startsWith("servers/") ? subPath.slice("servers/".length) : null;
 
@@ -102,51 +122,34 @@ export function McpPanel({ subPath }: { subPath: string }) {
   const servers = snapshot?.servers ?? [];
   const tools: ToolView[] = snapshot?.tools ?? [];
   const problems: ToolProblem[] = snapshot?.problems ?? [];
-  const enabled = servers.filter((server) => server.enabled).length;
+  const connected = servers.filter((server) => server.enabled && server.state === "ready").length;
   const term = query.trim().toLowerCase();
-  const visible = servers.filter((server) => {
-    if (statusFilter === "enabled" && !server.enabled) return false;
-    if (statusFilter === "attention" && (!server.enabled || !["needs-auth", "failed"].includes(server.state))) return false;
-    if (statusFilter === "off" && server.enabled) return false;
-    return !term || [server.name, serverTarget(server)].some((value) => value.toLowerCase().includes(term));
-  });
+  const visible = servers.filter((server) =>
+    !term || [server.name, serverTarget(server)].some((value) => value.toLowerCase().includes(term)));
 
   async function toggle(server: ServerView, enabled: boolean): Promise<void> {
-    setBusy((ids) => [...ids, server.id]);
-    setFeedback(null);
+    setToggling((ids) => [...ids, server.id]);
+    connect.setNotice(null);
     try {
       await rpc.serverEnabled({ id: server.id, enabled });
+    } catch (caught) {
+      connect.setNotice({ text: `${server.name}: ${errorText(caught)}`, error: true });
+    } finally {
       await refresh();
-    } catch (caught) {
-      setFeedback({ text: errorText(caught), error: true });
-    } finally {
-      setBusy((ids) => ids.filter((id) => id !== server.id));
-    }
-  }
-
-  async function signIn(server: ServerView): Promise<void> {
-    setBusy((ids) => [...ids, server.id]);
-    setFeedback(null);
-    try {
-      await connectServer(rpc, server.id);
-    } catch (caught) {
-      setFeedback({ text: errorText(caught), error: true });
-    } finally {
-      setBusy((ids) => ids.filter((id) => id !== server.id));
+      setToggling((ids) => ids.filter((id) => id !== server.id));
     }
   }
 
   async function refreshAll(): Promise<void> {
     setRefreshing(true);
-    setFeedback(null);
+    connect.setNotice(null);
     try {
       const result = await rpc.refreshTools({ origin: currentOrigin() });
-      const text = result.failed
-        ? `${result.failed} ${result.failed === 1 ? "server needs" : "servers need"} attention.`
-        : `Refreshed ${result.tools} ${result.tools === 1 ? "tool" : "tools"}.`;
-      setFeedback({ text, error: result.failed > 0 });
+      connect.setNotice(result.failed
+        ? { text: `${plural(result.failed, "server needs", "servers need")} attention.`, error: true }
+        : { text: `Up to date · ${plural(result.tools, "tool")}.`, error: false });
     } catch (caught) {
-      setFeedback({ text: errorText(caught), error: true });
+      connect.setNotice({ text: errorText(caught), error: true });
     } finally {
       await refresh();
       setRefreshing(false);
@@ -165,125 +168,112 @@ export function McpPanel({ subPath }: { subPath: string }) {
 
   return (
     <div className="h-full overflow-y-auto">
-      <main className="@container w-full max-w-4xl space-y-3 p-3">
-        <header className="flex flex-wrap items-center justify-between gap-2">
+      <main className="@container mx-auto w-full max-w-3xl space-y-4 px-3 py-4 sm:px-5">
+        <header className="flex flex-wrap items-end justify-between gap-3">
           <div className="min-w-0">
-            <h1 className="text-base font-semibold">MCP servers</h1>
-            {snapshot && servers.length > 0 && (
-              <p className="text-xs text-muted-foreground">
-                {enabled} of {servers.length} servers enabled
-              </p>
-            )}
+            <h1 className="text-lg font-semibold tracking-tight">MCP servers</h1>
+            <p className="text-sm text-muted-foreground">
+              {snapshot
+                ? servers.length === 0
+                  ? "Give agents tools from other apps and services."
+                  : `${connected} of ${plural(servers.length, "server")} connected · ${plural(snapshot.offered, "tool")} available to agents`
+                : "Loading…"}
+            </p>
           </div>
-          <div className="flex flex-wrap gap-2">
-            <Button type="button" size="sm" variant="outline" disabled={refreshing || enabled === 0}
-              onClick={() => void refreshAll()}
-            >
-              {refreshing ? "Refreshing…" : "Refresh all"}
+          <div className="flex gap-2">
+            {servers.length > 0 && (
+              <Button type="button" size="sm" variant="outline" disabled={refreshing || connected === 0}
+                onClick={() => void refreshAll()}>
+                <Icon name="RefreshCw" className={`size-3.5 ${refreshing ? "motion-safe:animate-spin" : ""}`} aria-hidden />
+                {refreshing ? "Refreshing…" : "Refresh"}
+              </Button>
+            )}
+            <Button type="button" size="sm" onClick={addServer}>
+              <Icon name="Plus" className="size-3.5" aria-hidden />
+              Add server
             </Button>
-            <Button type="button" size="sm" onClick={addServer}>Add server</Button>
           </div>
         </header>
 
+        <div aria-live="polite" className="empty:hidden">
+          {connect.notice && (
+            <div className={`flex items-start gap-2 rounded-md border px-3 py-2 text-sm ${connect.notice.error
+              ? "border-destructive/30 bg-destructive/5 text-destructive"
+              : "bg-muted/40 text-foreground"}`}>
+              <p className="min-w-0 flex-1 break-words">{connect.notice.text}</p>
+              <button type="button" aria-label="Dismiss" className="shrink-0 text-muted-foreground hover:text-foreground"
+                onClick={() => connect.setNotice(null)}>×</button>
+            </div>
+          )}
+        </div>
+
         {missingServer && (
           <div className="flex flex-wrap items-center gap-2 rounded-md border px-3 py-2">
-            <p role="status" className="text-sm text-muted-foreground">This server is no longer configured.</p>
-            <Button variant="ghost" size="sm" onClick={goToPanel}>Back to servers</Button>
+            <p role="status" className="text-sm text-muted-foreground">This server was removed.</p>
+            <Button variant="ghost" size="sm" onClick={() => goToPanel()}>Back to servers</Button>
           </div>
         )}
-
         {snapshot?.truncated && (
           <p className="rounded-md border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-sm text-amber-700 dark:text-amber-400">
-            New sessions can receive up to 256 tools. Turn off tools you rarely use to make room.
-          </p>
-        )}
-        {feedback && (
-          <p role={feedback.error ? "alert" : "status"} className={`text-sm ${feedback.error ? "text-destructive" : "text-muted-foreground"}`}>
-            {feedback.text}
+            Agents get at most 256 tools per thread. Turn off tools you rarely use to make room.
           </p>
         )}
         {error && (
-          <div className="flex flex-wrap items-center gap-2 rounded-md border px-3 py-2">
-            <p role="alert" className="text-sm text-destructive">{error}</p>
-            <Button variant="ghost" size="sm" onClick={() => void refresh()}>Retry loading</Button>
+          <div className="flex flex-wrap items-center gap-2 rounded-md border border-destructive/30 px-3 py-2">
+            <p role="alert" className="min-w-0 flex-1 text-sm text-destructive">{error}</p>
+            <Button variant="outline" size="sm" onClick={() => void refresh()}>Retry</Button>
           </div>
         )}
 
-        {loading && !snapshot && <p role="status" className="text-sm text-muted-foreground">Loading servers…</p>}
+        {loading && !snapshot && (
+          <div className="space-y-2" aria-hidden>
+            {[0, 1, 2].map((key) => <div key={key} className="h-14 animate-pulse rounded-lg bg-muted/50" />)}
+          </div>
+        )}
+
         {snapshot && servers.length === 0 && (
-          <div className="flex flex-col items-center gap-1 rounded-md border border-dashed p-5 text-center">
-            <Icon name="mcp-hub/mcp" className="size-7 text-muted-foreground" aria-hidden />
-            <h2 className="text-sm font-semibold">No MCP servers configured</h2>
-            <p className="text-sm text-muted-foreground">Add a remote endpoint or a local command.</p>
+          <div className="flex flex-col items-center gap-3 rounded-lg border border-dashed px-6 py-10 text-center">
+            <Icon name="mcp-hub/mcp" className="size-8 text-muted-foreground" aria-hidden />
+            <div className="space-y-1">
+              <h2 className="text-sm font-semibold">No servers yet</h2>
+              <p className="max-w-xs text-sm text-muted-foreground">
+                Add a remote MCP URL (sign-in is handled for you) or a local command.
+              </p>
+            </div>
+            <Button size="sm" onClick={addServer}>Add your first server</Button>
           </div>
         )}
 
-        {servers.length > 0 && (
-          <section aria-label="Configured servers" className="overflow-hidden rounded-md border bg-card">
-            {servers.length > 1 && (
-              <div className="flex flex-wrap items-center gap-2 border-b bg-muted/25 p-2">
-                <Input aria-label="Search servers" placeholder="Search servers" value={query}
-                  onChange={(event) => setQuery(event.target.value)} className="min-w-32 flex-1" />
-                <select aria-label="Filter by status" className="h-8 rounded-md border border-input bg-background px-2.5 text-xs focus-visible:ring-2 focus-visible:ring-ring"
-                  value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}
-                >
-                  <option value="all">All statuses</option>
-                  <option value="enabled">Enabled</option>
-                  <option value="attention">Needs attention</option>
-                  <option value="off">Off</option>
-                </select>
-              </div>
-            )}
-            {visible.length > 0 ? (
-              <ul className="divide-y">
-                {visible.map((server) => (
-                  <li key={server.id} className="flex items-center gap-2 px-2 py-0.5">
-                    <button type="button" className="flex min-w-0 flex-1 items-center gap-2 rounded px-1.5 py-1.5 text-left hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                      onClick={() => setOpenId(server.id)}
-                    >
-                      <span className="hidden size-6 shrink-0 items-center justify-center text-muted-foreground @min-[520px]:inline-flex">
-                        <Icon name={server.transport === "stdio" ? "Terminal" : "mcp-hub/mcp"} fallback="mcp-hub/mcp" className="size-4" aria-hidden />
-                      </span>
-                      <span className="grid min-w-0 flex-1 gap-x-2 @min-[520px]:grid-cols-[minmax(0,1fr)_minmax(0,12rem)] @min-[520px]:items-center">
-                        <span className="min-w-0">
-                          <span className="block truncate text-sm font-semibold">{server.name}</span>
-                          <span className="block truncate text-xs text-muted-foreground">{serverTarget(server)}</span>
-                        </span>
-                        <span className="flex flex-wrap items-center gap-x-2 @min-[520px]:justify-end">
-                          <ServerStatus server={server} />
-                          {server.toolCount !== null && (
-                            <span className="min-w-12 text-xs tabular-nums text-muted-foreground @min-[520px]:text-right">
-                              {server.toolCount} {server.state !== "ready" && server.toolCount > 0 ? "cached " : ""}
-                              {server.toolCount === 1 ? "tool" : "tools"}
-                            </span>
-                          )}
-                        </span>
-                      </span>
-                      <Icon name="ChevronRight" className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-                    </button>
-                    {server.enabled && server.state === "needs-auth" && (
-                      <Button size="sm" className="shrink-0" disabled={busy.includes(server.id)}
-                        onClick={() => void signIn(server)}
-                      >
-                        Sign in
-                      </Button>
-                    )}
-                    <Switch checked={server.enabled} disabled={busy.includes(server.id)}
-                      onCheckedChange={(checked) => void toggle(server, checked)}
-                      aria-label={`${server.name} on`} />
-                  </li>
+        {servers.length > 6 && (
+          <Input aria-label="Search servers" placeholder="Search servers" value={query}
+            onChange={(event) => setQuery(event.target.value)} />
+        )}
+
+        {servers.length > 0 && visible.length === 0 && (
+          <p className="px-1 text-sm text-muted-foreground">No servers match “{query}”.</p>
+        )}
+
+        {GROUPS.map((group) => {
+          const members = visible.filter((server) => groupOf(server) === group.id);
+          if (members.length === 0) return null;
+          return (
+            <section key={group.id} aria-labelledby={`mcp-group-${group.id}`} className="space-y-1.5">
+              <h2 id={`mcp-group-${group.id}`} className="px-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                {group.title} <span className="tabular-nums">· {members.length}</span>
+              </h2>
+              <ul className="divide-y overflow-hidden rounded-lg border bg-card">
+                {members.map((server) => (
+                  <ServerRow key={server.id} server={server}
+                    busy={toggling.includes(server.id) || connect.pending === server.id}
+                    connecting={connect.pending === server.id}
+                    onOpen={() => setOpenId(server.id)}
+                    onAction={() => void connect.run(server)}
+                    onToggle={(enabled) => void toggle(server, enabled)} />
                 ))}
               </ul>
-            ) : (
-              <div className="space-y-2 p-5 text-sm text-muted-foreground">
-                <p>No servers match these filters.</p>
-                <Button variant="outline" size="sm" onClick={() => { setQuery(""); setStatusFilter("all"); }}>
-                  Clear filters
-                </Button>
-              </div>
-            )}
-          </section>
-        )}
+            </section>
+          );
+        })}
       </main>
 
       <ServerDetail
@@ -300,7 +290,7 @@ export function McpPanel({ subPath }: { subPath: string }) {
           setEditing(openServer);
           setFormOpen(true);
         }}
-        onChanged={() => void refresh()}
+        onChanged={onChanged}
         onTest={(tool) => {
           if (!openServer) return;
           setTesting({ server: openServer, tool });
@@ -317,7 +307,7 @@ export function McpPanel({ subPath }: { subPath: string }) {
           }
         }}
         server={editing}
-        onSaved={() => void refresh()}
+        onSaved={onChanged}
       />
 
       {testing ? (
@@ -336,5 +326,50 @@ export function McpPanel({ subPath }: { subPath: string }) {
         />
       ) : null}
     </div>
+  );
+}
+
+function ServerRow(props: {
+  server: ServerView;
+  busy: boolean;
+  connecting: boolean;
+  onOpen(): void;
+  onAction(): void;
+  onToggle(enabled: boolean): void;
+}) {
+  const { server } = props;
+  const action = nextAction(server);
+  const state = serverState(server);
+  const count = toolCountLabel(server);
+  return (
+    <li className="flex items-center gap-2 pr-3 transition-colors hover:bg-muted/40">
+      <button type="button"
+        className="flex min-w-0 flex-1 items-center gap-3 py-2.5 pl-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        onClick={props.onOpen} aria-label={`${server.name}, ${state.label}. Open details`}>
+        <span className="flex size-8 shrink-0 items-center justify-center rounded-md border bg-background text-muted-foreground">
+          <Icon name={server.transport === "stdio" ? "Terminal" : "mcp-hub/mcp"} fallback="mcp-hub/mcp" className="size-4" aria-hidden />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="flex items-center gap-2">
+            <span className={`truncate text-sm font-medium ${server.enabled ? "" : "text-muted-foreground"}`}>{server.name}</span>
+          </span>
+          <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+            <span className={`size-1.5 shrink-0 rounded-full ${state.dot}`} aria-hidden />
+            <span className={`shrink-0 ${state.tone === "warn" ? state.text : ""}`}>{props.connecting ? "Connecting…" : state.label}</span>
+            {count && server.enabled && <span className="shrink-0">· {count}</span>}
+            <span className="hidden truncate @min-[480px]:inline">· {serverTarget(server)}</span>
+          </span>
+        </span>
+      </button>
+      {action && (
+        <Button size="sm" variant={action.kind === "sign-in" ? "default" : "outline"} className="shrink-0"
+          disabled={props.busy} onClick={props.onAction}>
+          {props.connecting ? "Opening…" : action.label}
+        </Button>
+      )}
+      <Switch checked={server.enabled} disabled={props.busy}
+        onCheckedChange={props.onToggle}
+        aria-label={`${server.enabled ? "Turn off" : "Turn on"} ${server.name}`} />
+    </li>
   );
 }

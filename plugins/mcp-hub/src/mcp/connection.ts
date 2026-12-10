@@ -20,6 +20,7 @@ import {
 import type { DiscoveredTool, ServerRecord } from "../storage/store.js";
 import type { SecretStore } from "../storage/secrets.js";
 import { createOAuthProvider, storedRedirectUri, type HubOAuthProvider } from "./oauth.js";
+import { oauthRedirectUriFor } from "../../contract.js";
 import { authHeaders, createHttpTransport, describeHttpFailure } from "./http.js";
 import type { StdioSupervisor } from "./stdio.js";
 
@@ -73,6 +74,11 @@ export interface ConnectionDeps {
   /** Fired when a server says its tool list changed. */
   onToolsChanged(serverId: string): void;
   onConnectionLost?(): void;
+  /**
+   * A public origin for the OAuth redirect when the caller has none: the
+   * desktop app and background refreshes have no web origin of their own.
+   */
+  fallbackOrigin?(): string | null;
   fetch?: typeof fetch;
   now?: () => number;
 }
@@ -137,11 +143,26 @@ export function createConnectionManager(deps: ConnectionDeps): ConnectionManager
     statuses.set(serverId, { ...statusOf(serverId), ...change });
   }
 
-  function oauthProviderFor(server: ServerRecord, origin?: string): HubOAuthProvider | undefined {
+  /**
+   * Which redirect URI a flow uses. A browser's own http(s) origin wins when
+   * it starts a sign-in. Without one (desktop app, background refresh) the
+   * URI the grant was made with is kept, and failing that a public origin.
+   * Finishing a sign-in always reuses the URI it started with: the token
+   * endpoint compares it byte for byte with the authorize request.
+   */
+  function redirectUriFor(server: ServerRecord, origin: string | undefined, finishing: boolean): string | null {
+    const stored = storedRedirectUri(deps.secrets, server.id);
+    if (finishing && stored) return stored;
+    const web = origin && /^https?:\/\//.test(origin) ? origin : null;
+    if (web) return oauthRedirectUriFor(web);
+    if (stored) return stored;
+    const fallback = deps.fallbackOrigin?.() ?? null;
+    return fallback ? oauthRedirectUriFor(fallback) : null;
+  }
+
+  function oauthProviderFor(server: ServerRecord, origin?: string, finishing = false): HubOAuthProvider | undefined {
     if (server.auth !== "oauth") return undefined;
-    const redirectUri = origin
-      ? `${origin.replace(/\/+$/, "")}/plugins/mcp-hub/mcp-hub/oauth/callback`
-      : (storedRedirectUri(deps.secrets, server.id) ?? "");
+    const redirectUri = redirectUriFor(server, origin, finishing);
     if (!redirectUri) return undefined;
     const secrets = deps.secrets.get(server.id);
     const staticClient =
@@ -349,7 +370,7 @@ export function createConnectionManager(deps: ConnectionDeps): ConnectionManager
   }
 
   async function finishAuth(server: ServerRecord, code: string, origin?: string): Promise<void> {
-    const provider = oauthProviderFor(server, origin);
+    const provider = oauthProviderFor(server, origin, true);
     if (!provider) throw new Error(`"${server.name}" is not configured for OAuth.`);
     if (!server.url) throw new Error(`"${server.name}" has no URL.`);
     const { auth } = await import("@modelcontextprotocol/sdk/client/auth.js");

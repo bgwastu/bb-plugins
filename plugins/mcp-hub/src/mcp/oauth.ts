@@ -85,8 +85,13 @@ export function createOAuthProvider(options: OAuthProviderOptions): HubOAuthProv
           ...(options.staticClient.clientSecret ? { client_secret: options.staticClient.clientSecret } : {}),
         };
       }
-      const saved = oauthOf(read()).client;
-      return saved as OAuthClientInformationMixed | undefined;
+      const saved = oauthOf(read()).client as (OAuthClientInformationMixed & { redirect_uris?: unknown }) | undefined;
+      // A client registered for another redirect URI (bb opened from another
+      // address) would be refused at /authorize. Returning nothing makes the
+      // SDK register a fresh client for this URI.
+      const uris = saved?.redirect_uris;
+      if (Array.isArray(uris) && uris.length > 0 && !uris.includes(redirectUri)) return undefined;
+      return saved;
     },
     saveClientInformation(information) {
       write((current) => ({

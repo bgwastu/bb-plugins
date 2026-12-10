@@ -75,7 +75,16 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
     );
   }
 
+  // The last web address the panel was opened from. A sign-in started from
+  // the desktop app (no web origin) or by a background refresh redirects
+  // there, then to BB_APP_URL.
+  let lastWebOrigin: string | null = null;
+  const noteOrigin = (origin?: string): void => {
+    if (origin && /^https?:\/\//.test(origin) && !/^https?:\/\/(localhost|127\.|\[::1\])/.test(origin)) lastWebOrigin = origin;
+  };
+
   const connections = createConnectionManager({
+    fallbackOrigin: () => lastWebOrigin ?? bb.server.experimental_appUrl ?? null,
     secrets,
     stdio,
     log,
@@ -168,7 +177,7 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
     }
   });
 
-  registerRpc(bb, readyHub);
+  registerRpc(bb, readyHub, noteOrigin);
   registerProviderEnv(bb);
   registerCli(bb, { store, connections, hub: readyHub });
   registerServices(bb, { hub: readyHub, log });

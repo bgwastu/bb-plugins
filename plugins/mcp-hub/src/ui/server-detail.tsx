@@ -11,9 +11,9 @@ import {
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import type { CallView, ServerView, ToolProblem, ToolView } from "../../contract.js";
-import { connectServer, errorText } from "./data.js";
+import { currentOrigin, errorText, useConnect } from "./data.js";
 import { useApi } from "./rpc.js";
-import { ServerStatus, serverTarget } from "./server-status.js";
+import { nextAction, plural, serverState, serverTarget } from "./server-status.js";
 
 function timeAgo(at: number): string {
   const seconds = Math.max(0, Math.round((Date.now() - at) / 1000));
@@ -46,6 +46,7 @@ export function ServerDetail(props: {
 
   const server = props.server;
   const serverId = server?.id ?? null;
+  const connect = useConnect(rpc, props.onChanged);
 
   const loadCalls = useCallback(async () => {
     if (!serverId) return;
@@ -83,94 +84,84 @@ export function ServerDetail(props: {
   const query = search.trim().toLowerCase();
   const visibleTools = tools.filter((tool) => (showRemoved || !tool.missing)
     && (!query || [tool.upstreamName, tool.title, tool.description].some((value) => value?.toLowerCase().includes(query))));
-  const authLabel = { oauth: "OAuth", bearer: "Bearer token", headers: "Custom headers", none: "No authentication" }[server.auth];
+  const authLabel = { oauth: "OAuth sign-in", bearer: "Bearer token", headers: "Custom headers", none: "No auth" }[server.auth];
+  const state = serverState(server);
+  const action = nextAction(server);
+  const statusDetail = !server.enabled
+    ? "Off. Agents can't use its tools."
+    : server.state === "needs-auth"
+      ? `Sign in to ${serverTarget(server)} so agents can use its tools.`
+      : server.state === "failed"
+        ? (server.error ?? "The last connection attempt failed.")
+        : server.state === "ready"
+          ? `${plural(currentCount, "tool")} · refreshed ${server.lastSeenAt ? timeAgo(server.lastSeenAt) : "just now"}`
+          : "Not connected yet.";
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open) props.onClose(); }}>
       <DialogContent className="max-h-[88dvh] gap-3 overflow-y-auto p-4 sm:max-w-2xl">
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2 break-words">
-            <Icon name="mcp-hub/mcp" className="size-5 shrink-0" aria-hidden />
-            {server.name}
-          </DialogTitle>
-          <DialogDescription className="break-all font-mono text-xs">{serverTarget(server)}</DialogDescription>
+        <DialogHeader className="pr-8">
+          <div className="flex items-center gap-3">
+            <span className="flex size-9 shrink-0 items-center justify-center rounded-md border bg-background text-muted-foreground">
+              <Icon name={server.transport === "stdio" ? "Terminal" : "mcp-hub/mcp"} fallback="mcp-hub/mcp" className="size-4" aria-hidden />
+            </span>
+            <div className="min-w-0 flex-1">
+              <DialogTitle className="truncate">{server.name}</DialogTitle>
+              <DialogDescription className="truncate font-mono text-xs">{serverTarget(server)} · {authLabel}</DialogDescription>
+            </div>
+            <Switch checked={server.enabled} disabled={busy}
+              onCheckedChange={(enabled) => void act(() => rpc.serverEnabled({ id: server.id, enabled }))}
+              aria-label={`${server.enabled ? "Turn off" : "Turn on"} ${server.name}`} />
+          </div>
         </DialogHeader>
 
-        <div className="space-y-2.5">
-          <dl className="grid grid-cols-2 gap-2 rounded-md border bg-muted/25 p-2 text-xs sm:grid-cols-3">
-            <div>
-              <dt className="mb-1 text-muted-foreground">Connection</dt>
-              <dd><ServerStatus server={server} /></dd>
+        <div className="space-y-3">
+          <div className={`flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border px-3 py-2.5 ${
+            state.tone === "warn" ? "border-amber-500/40 bg-amber-500/5" : "bg-muted/30"}`}>
+            <div className="min-w-0 flex-1">
+              <p className={`flex items-center gap-1.5 text-sm font-medium ${state.text}`}>
+                <span className={`size-1.5 shrink-0 rounded-full ${state.dot}`} aria-hidden />
+                {connect.pending ? "Connecting…" : state.label}
+              </p>
+              <p className="text-xs text-muted-foreground">{statusDetail}</p>
             </div>
-            <div>
-              <dt className="mb-1 text-muted-foreground">Authentication</dt>
-              <dd className="font-medium">{authLabel}</dd>
-            </div>
-            <div>
-              <dt className="mb-1 text-muted-foreground">Last successful refresh</dt>
-              <dd className="font-medium">{server.lastSeenAt ? timeAgo(server.lastSeenAt) : "—"}</dd>
-            </div>
-          </dl>
-          <div className="flex flex-wrap gap-1.5">
-            <Button
-              size="sm"
-              variant={server.state === "ready" ? "outline" : "default"}
-              disabled={busy || server.refreshing || !server.enabled}
-              onClick={() => void act(() => connectServer(rpc, server.id))}
-            >
-              {server.state === "needs-auth" ? "Sign in" : server.state === "ready" ? "Reconnect" : "Connect"}
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={busy || server.refreshing || !server.enabled}
-              onClick={() => void act(() => rpc.refreshTools({ id: server.id, origin: window.location.origin }))}
-            >
-              {server.refreshing ? "Refreshing…" : "Refresh tools"}
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={busy || currentCount === 0 || !server.enabled}
-              onClick={() => props.onTest(null)}
-            >
-              Test
-            </Button>
-            <Button size="sm" variant="outline" onClick={props.onEdit}>
-              Edit
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              className="text-destructive hover:text-destructive"
-              disabled={busy}
-              onClick={() => {
-                if (!window.confirm(`Remove "${server.name}"? Its tools disappear from every thread.`)) return;
-                void act(async () => {
-                  await rpc.serverRemove({ id: server.id });
-                  props.onClose();
-                });
-              }}
-            >
-              Remove
-            </Button>
+            {action ? (
+              <Button size="sm" disabled={busy || connect.pending !== null} onClick={() => void connect.run(server)}>
+                {connect.pending ? "Opening…" : action.label}
+              </Button>
+            ) : server.enabled && state.tone === "ok" ? (
+              <Button size="sm" variant="outline" disabled={busy || server.refreshing}
+                onClick={() => void act(() => rpc.refreshTools({ id: server.id, origin: currentOrigin() }))}>
+                <Icon name="RefreshCw" className={`size-3.5 ${server.refreshing ? "motion-safe:animate-spin" : ""}`} aria-hidden />
+                {server.refreshing ? "Refreshing…" : "Refresh"}
+              </Button>
+            ) : null}
           </div>
 
-          {server.error ? (
-            <div className="rounded-md border border-amber-500/40 bg-amber-500/5 p-2.5 text-xs">
-              <p className="text-amber-700 dark:text-amber-400">{server.error}</p>
-            </div>
-          ) : null}
+          {(error || connect.notice) && (
+            <p role={error || connect.notice?.error ? "alert" : "status"}
+              className={`text-sm ${error || connect.notice?.error ? "text-destructive" : "text-muted-foreground"}`}>
+              {error ?? connect.notice?.text}
+            </p>
+          )}
 
-          {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-
-          <div role="group" aria-label="Server details" className="flex items-center gap-2 border-b pb-2">
-            <Button size="sm" variant="ghost" aria-pressed={view === "tools"} onClick={() => setView("tools")}>
-              Tools <span className="tabular-nums text-muted-foreground">{currentCount}</span>
-            </Button>
-            <Button size="sm" variant="ghost" aria-pressed={view === "calls"} onClick={() => setView("calls")}>
-              Recent calls
-            </Button>
+          <div role="tablist" aria-label="Server details" className="flex items-center gap-4 border-b">
+            {([["tools", `Tools`], ["calls", "Recent calls"]] as const).map(([id, label]) => (
+              <button key={id} type="button" role="tab" aria-selected={view === id}
+                className={`-mb-px border-b-2 px-0.5 pb-2 text-sm transition-colors ${view === id
+                  ? "border-foreground font-medium text-foreground"
+                  : "border-transparent text-muted-foreground hover:text-foreground"}`}
+                onClick={() => setView(id)}>
+                {label}{id === "tools" && <span className="ml-1.5 tabular-nums text-muted-foreground">{currentCount}</span>}
+              </button>
+            ))}
+            <span className="flex-1" />
+            {view === "tools" && currentCount > 0 && server.enabled && (
+              <Button size="sm" variant="ghost" className="mb-1 h-7" disabled={busy} onClick={() => props.onTest(null)}>
+                <Icon name="Play" className="size-3.5" aria-hidden />
+                Try a tool
+              </Button>
+            )}
           </div>
 
           {view === "tools" && <div className="space-y-2">
@@ -269,6 +260,24 @@ export function ServerDetail(props: {
               </div>
             )}
           </div>}
+
+          <div className="flex items-center gap-1 border-t pt-3">
+            <Button size="sm" variant="ghost" onClick={props.onEdit}>
+              <Icon name="Edit" className="size-3.5" aria-hidden />
+              Edit
+            </Button>
+            <span className="flex-1" />
+            <Button size="sm" variant="ghost" className="text-destructive hover:text-destructive" disabled={busy}
+              onClick={() => {
+                if (!window.confirm(`Remove "${server.name}"? Its tools disappear from every thread.`)) return;
+                void act(async () => {
+                  await rpc.serverRemove({ id: server.id });
+                  props.onClose();
+                });
+              }}>
+              Remove server
+            </Button>
+          </div>
         </div>
       </DialogContent>
     </Dialog>

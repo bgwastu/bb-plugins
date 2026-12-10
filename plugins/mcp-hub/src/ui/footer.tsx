@@ -3,9 +3,9 @@ import { experimental_Icon as Icon, useBbNavigate, useComposer } from "@get-bb/p
 import { Button } from "@/components/ui/button";
 import { COARSE_POINTER_PROMPT_ACTION_BUTTON_CLASS } from "@/components/ui/coarse-pointer-sizing";
 import { Switch } from "@/components/ui/switch";
-import { errorText, useSnapshot } from "./data.js";
+import { errorText, useConnect, useSnapshot } from "./data.js";
 import { useApi } from "./rpc.js";
-import { serverState } from "./server-status.js";
+import { nextAction, serverState } from "./server-status.js";
 
 export const MCP_POPUP_ID = "servers";
 
@@ -40,6 +40,7 @@ export function McpComposerPopup() {
   const [failure, setFailure] = useState("");
   const servers = snapshot?.servers ?? [];
   const threadId = composer.scope.kind === "new-thread" ? null : composer.scope.threadId;
+  const connect = useConnect(rpc, () => void refresh());
 
   function manage(subPath?: string): void {
     composer.experimental_closePopup();
@@ -93,14 +94,18 @@ export function McpComposerPopup() {
             <div key={server.id} className="flex min-h-7 items-center gap-2 rounded px-2 py-0.5 hover:bg-muted/50">
               <span className={`size-1.5 shrink-0 rounded-full ${state.dot}`}
                 role="img" aria-label={state.label} title={server.error ?? state.label} />
-              <span className="min-w-0 flex-1 truncate text-xs" title={server.name}>{server.name}</span>
-              {server.enabled && server.state === "needs-auth" && (
-                <Button variant="ghost" size="sm" className="h-6 px-1.5 text-xs text-amber-700 dark:text-amber-400"
-                  onClick={() => manage(`servers/${server.id}`)}
-                >
-                  Sign in
-                </Button>
-              )}
+              <span className={`min-w-0 flex-1 truncate text-xs ${server.enabled ? "" : "text-muted-foreground"}`} title={server.error ?? server.name}>{server.name}</span>
+              {(() => {
+                const action = nextAction(server);
+                if (!action) return null;
+                return (
+                  <Button variant="ghost" size="sm" className="h-6 px-1.5 text-xs text-amber-700 dark:text-amber-400"
+                    disabled={connect.pending !== null}
+                    onClick={() => void connect.run(server)}>
+                    {connect.pending === server.id ? "Opening…" : action.label}
+                  </Button>
+                );
+              })()}
               <Switch checked={server.enabled} disabled={busy}
                 onCheckedChange={(enabled) => void toggle(server.id, enabled)}
                 aria-label={`Enable ${server.name} for all threads`} />
@@ -109,8 +114,16 @@ export function McpComposerPopup() {
         })}
       </div>
       <footer className="shrink-0 border-t p-1">
-        {message && <p role="status" className="px-2 py-0.5 text-xs text-muted-foreground">{message}</p>}
-        {(failure || error) && <p role="alert" className="break-words px-2 py-0.5 text-xs text-destructive">{failure || error}</p>}
+        {(connect.notice && !connect.notice.error ? connect.notice.text : message) && (
+          <p role="status" className="px-2 py-0.5 text-xs text-muted-foreground">
+            {connect.notice && !connect.notice.error ? connect.notice.text : message}
+          </p>
+        )}
+        {(connect.notice?.error || failure || error) && (
+          <p role="alert" className="break-words px-2 py-0.5 text-xs text-destructive">
+            {connect.notice?.error ? connect.notice.text : failure || error}
+          </p>
+        )}
         <div className="flex justify-between gap-1">
           <Button variant="ghost" size="sm" className="h-7 px-2"
             onClick={() => manage(snapshot && servers.length === 0 ? "add" : undefined)}

@@ -10,14 +10,32 @@ export function currentOrigin(): string | undefined {
   return window.location.origin.startsWith("http") ? window.location.origin : undefined;
 }
 
-/** Connect a server; one that needs a sign-in takes the user straight to the provider. */
-export async function connectServer(rpc: Api, id: string): Promise<void> {
-  const result = await rpc.serverConnect({ id, ...(currentOrigin() ? { origin: currentOrigin() } : {}) });
+export type ConnectOutcome =
+  | { kind: "connected"; tools: number }
+  /** The sign-in opened in another window (desktop app); the page updates when it finishes. */
+  | { kind: "signing-in" }
+  /** This tab is on its way to the provider. */
+  | { kind: "redirecting" };
+
+/**
+ * Connect a server, turning it on first if it is off. One that needs a
+ * sign-in sends the browser to the provider: in this tab on the web (the
+ * callback comes back here), in the system browser from the desktop app,
+ * whose callback lands on the web address and updates this page live.
+ */
+export async function connectServer(rpc: Api, id: string): Promise<ConnectOutcome> {
+  const origin = currentOrigin();
+  const result = await rpc.serverConnect({ id, ...(origin ? { origin } : {}) });
   if (result.authorizationUrl) {
-    window.location.assign(result.authorizationUrl);
-    return;
+    if (origin) {
+      window.location.assign(result.authorizationUrl);
+      return { kind: "redirecting" };
+    }
+    window.open(result.authorizationUrl, "_blank", "noopener");
+    return { kind: "signing-in" };
   }
   if (result.error) throw new Error(result.error);
+  return { kind: "connected", tools: result.tools };
 }
 
 export function errorText(error: unknown): string {
@@ -96,4 +114,36 @@ export function useSnapshot(): {
   }, [snapshot, refresh]);
 
   return { snapshot, error, loading, refresh };
+}
+
+/**
+ * Connect or sign in, with the feedback the user needs while it happens:
+ * which server is busy, and a sentence about the outcome.
+ */
+export function useConnect(rpc: Api, onChanged: () => void) {
+  const [pending, setPending] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null);
+
+  const run = useCallback(async (server: { id: string; name: string }) => {
+    setPending(server.id);
+    setNotice(null);
+    try {
+      const outcome = await connectServer(rpc, server.id);
+      if (outcome.kind === "redirecting") {
+        setNotice({ text: `Opening ${server.name} sign-in…`, error: false });
+        return; // the tab is leaving; keep the button busy
+      }
+      setNotice(outcome.kind === "signing-in"
+        ? { text: `Finish signing in to ${server.name} in your browser. This page updates when you're done.`, error: false }
+        : { text: `${server.name} connected · ${outcome.tools} ${outcome.tools === 1 ? "tool" : "tools"}.`, error: false });
+      setPending(null);
+    } catch (caught) {
+      setNotice({ text: `${server.name}: ${errorText(caught)}`, error: true });
+      setPending(null);
+    } finally {
+      onChanged();
+    }
+  }, [rpc, onChanged]);
+
+  return { run, pending, notice, setNotice };
 }

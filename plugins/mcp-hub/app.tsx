@@ -8,14 +8,8 @@
 //   - the management page, under Settings -> MCP
 //   - the MCP button in the composer footer, with one popup
 import { definePluginApp } from "@get-bb/plugin-sdk/app";
-import { useSnapshot } from "./src/ui/data.js";
 import { McpComposerAction, McpComposerPopup, MCP_POPUP_ID } from "./src/ui/footer.js";
 import { McpPanel } from "./src/ui/panel.js";
-
-function useMcpPageTitle() {
-  const { snapshot } = useSnapshot();
-  return snapshot ? { title: `MCP (${snapshot.offered})` } : null;
-}
 
 export default definePluginApp((app) => {
   // `subPath` matters: an OAuth redirect lands on `<panel>/oauth/callback`
@@ -27,7 +21,6 @@ export default definePluginApp((app) => {
     icon: "mcp-hub/mcp",
     path: "mcp-hub",
     component: McpPanel,
-    experimental_usePageTitle: useMcpPageTitle,
   });
 
   app.composer.customize({
