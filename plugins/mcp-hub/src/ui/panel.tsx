@@ -84,17 +84,6 @@ function OAuthCallback({ onDone }: { onDone(serverId?: string): void }) {
   );
 }
 
-const GROUPS = [
-  { id: "attention", title: "Needs attention" },
-  { id: "on", title: "On" },
-  { id: "off", title: "Off" },
-] as const;
-
-function groupOf(server: ServerView): (typeof GROUPS)[number]["id"] {
-  if (nextAction(server)) return "attention";
-  return server.enabled ? "on" : "off";
-}
-
 export function McpPanel({ subPath }: { subPath: string }) {
   const rpc = useApi();
   const navigate = useBbNavigate();
@@ -253,27 +242,18 @@ export function McpPanel({ subPath }: { subPath: string }) {
           <p className="px-1 text-sm text-muted-foreground">No servers match “{query}”.</p>
         )}
 
-        {GROUPS.map((group) => {
-          const members = visible.filter((server) => groupOf(server) === group.id);
-          if (members.length === 0) return null;
-          return (
-            <section key={group.id} aria-labelledby={`mcp-group-${group.id}`} className="space-y-1.5">
-              <h2 id={`mcp-group-${group.id}`} className="px-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                {group.title} <span className="tabular-nums">· {members.length}</span>
-              </h2>
-              <ul className="divide-y overflow-hidden rounded-lg border bg-card">
-                {members.map((server) => (
-                  <ServerRow key={server.id} server={server}
-                    busy={toggling.includes(server.id) || connect.pending === server.id}
-                    connecting={connect.pending === server.id}
-                    onOpen={() => setOpenId(server.id)}
-                    onAction={() => void connect.run(server)}
-                    onToggle={(enabled) => void toggle(server, enabled)} />
-                ))}
-              </ul>
-            </section>
-          );
-        })}
+        {visible.length > 0 && (
+          <ul aria-label="MCP servers" className="divide-y overflow-hidden rounded-lg border bg-card">
+            {visible.map((server) => (
+              <ServerRow key={server.id} server={server}
+                busy={toggling.includes(server.id) || connect.pending === server.id}
+                connecting={connect.pending === server.id}
+                onOpen={() => setOpenId(server.id)}
+                onAction={() => void connect.run(server)}
+                onToggle={(enabled) => void toggle(server, enabled)} />
+            ))}
+          </ul>
+        )}
       </main>
 
       <ServerDetail
