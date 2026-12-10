@@ -30,7 +30,7 @@ export function AccountTile({ item, providers, icons, compact = false }: Account
   const hasDetails = detailMeters.length > 0;
 
   return (
-    <div className="group flex flex-col justify-between rounded-lg border border-border/70 bg-card p-3 text-card-foreground shadow-2xs transition-all hover:border-border hover:shadow-xs">
+    <div className="group flex flex-col justify-between min-w-0 rounded-lg border border-border/70 bg-background/40 p-3 text-card-foreground transition-colors hover:border-border">
       <div>
         {/* Compact Header */}
         <div className="flex items-center justify-between gap-2">
@@ -44,7 +44,7 @@ export function AccountTile({ item, providers, icons, compact = false }: Account
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
-                <span className="truncate text-xs font-semibold tracking-tight text-foreground">
+                <span className="truncate text-sm font-semibold tracking-tight text-foreground">
                   {label}
                 </span>
                 {usage?.plan ? (
@@ -53,7 +53,7 @@ export function AccountTile({ item, providers, icons, compact = false }: Account
                   </span>
                 ) : null}
               </div>
-              <p className="truncate text-[10.5px] leading-tight text-muted-foreground" title={account.name}>
+              <p className="truncate text-xs leading-tight text-muted-foreground" title={account.name}>
                 {account.name}
               </p>
             </div>
@@ -75,7 +75,7 @@ export function AccountTile({ item, providers, icons, compact = false }: Account
 
         {/* Compact Meters List */}
         {meters.length > 0 ? (
-          <div className="mt-2.5 flex flex-col gap-2">
+          <div className="mt-3 flex flex-col gap-2.5">
             {meters.map((meter) => (
               <MeterBar key={meter.id} meter={meter} compact={compact} />
             ))}

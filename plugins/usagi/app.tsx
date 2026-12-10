@@ -170,12 +170,12 @@ function UsagiDashboardPage() {
 
         {accounts.length > 0 && (
           <div className="flex flex-col gap-2 @min-[520px]:flex-row @min-[520px]:items-center @min-[520px]:justify-between">
-            <div role="group" aria-label="Filter by provider" className="flex flex-wrap items-center gap-1">
+            <div role="group" aria-label="Filter by provider" className="-mx-1 flex min-w-0 items-center gap-1 overflow-x-auto px-1 pb-0.5 [scrollbar-width:none] @min-[520px]:flex-wrap @min-[520px]:overflow-visible">
               <button
                 type="button"
                 onClick={() => setSelectedProvider("all")}
                 aria-pressed={selectedProvider === "all"}
-                className={`inline-flex items-center min-h-7 rounded-md px-2 text-xs font-medium transition-colors ${
+                className={`inline-flex shrink-0 items-center min-h-7 rounded-md px-2 text-xs font-medium transition-colors ${
                   selectedProvider === "all"
                     ? "bg-primary text-primary-foreground"
                     : "bg-muted/70 text-muted-foreground hover:bg-muted hover:text-foreground"
@@ -191,7 +191,7 @@ function UsagiDashboardPage() {
                     type="button"
                     onClick={() => setSelectedProvider(prov)}
                     aria-pressed={isSelected}
-                    className={`inline-flex items-center gap-1 min-h-7 rounded-md px-2 text-xs font-medium transition-colors ${
+                    className={`inline-flex shrink-0 items-center gap-1 min-h-7 rounded-md px-2 text-xs font-medium transition-colors ${
                       isSelected
                         ? "bg-primary text-primary-foreground"
                         : "bg-muted/70 text-muted-foreground hover:bg-muted hover:text-foreground"
@@ -224,7 +224,7 @@ function UsagiDashboardPage() {
 
         {/* Compact Accounts Grid */}
         {loading && !board ? (
-          <div className="grid grid-cols-1 gap-2.5 @min-[500px]:grid-cols-2 @min-[750px]:grid-cols-3 @min-[1000px]:grid-cols-4">
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,16rem),1fr))] gap-3">
             {[1, 2, 3, 4, 5, 6, 7, 8].map((i) => (
               <div
                 key={i}
@@ -265,7 +265,7 @@ function UsagiDashboardPage() {
             ) : null}
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-2.5 @min-[500px]:grid-cols-2 @min-[750px]:grid-cols-3 @min-[1000px]:grid-cols-4">
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,16rem),1fr))] gap-3">
             {filteredAccounts.map((item) => (
               <AccountTile
                 key={item.account.id}
@@ -282,89 +282,54 @@ function UsagiDashboardPage() {
 }
 
 
-/** Homepage Section */
+/** Homepage Section: every account with its full meters. */
 function UsagiHomepageSection() {
-  const { board, icons, loading, error } = useUsagiBoard();
+  const { board, icons, loading, refreshing, error, refetch } = useUsagiBoard();
   const { values: settingsValues } = useSettings();
   const navigate = useBbNavigate();
   const accounts = board?.accounts ?? [];
 
-  const showCard =
-    settingsValues?.showHomepageCard !== false; // default on
-  if (!showCard) {
-    return null;
-  }
-
-  if (loading && !board) {
-    return (
-      <div className="rounded-lg border border-border bg-card p-3 animate-pulse">
-        <div className="h-3.5 w-28 rounded bg-muted" />
-      </div>
-    );
-  }
-
-  // Highlight top 4 accounts
-  const previewAccounts = accounts.slice(0, 4);
+  if (settingsValues?.showHomepageCard === false) return null;
 
   return (
-    <div className="rounded-lg border border-border bg-card p-3 shadow-2xs">
-      <div className="flex items-center justify-between border-b border-border/50 pb-2">
-        <div className="flex items-center gap-1.5">
-          <RabbitIcon size={14} className="text-primary" />
-          <span className="text-xs font-semibold text-foreground">Usagi</span>
+    <section aria-label="AI usage" className="@container rounded-xl border border-border bg-card p-3 shadow-2xs sm:p-4">
+      <header className="flex items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <RabbitIcon size={16} className="shrink-0 text-primary" />
+          <h2 className="truncate text-sm font-semibold text-foreground">AI usage</h2>
+          {board ? (
+            <span className="hidden text-xs text-muted-foreground @min-[360px]:inline">
+              · {accounts.length} {accounts.length === 1 ? "account" : "accounts"}
+            </span>
+          ) : null}
         </div>
-        <button
-          type="button"
-          onClick={() => navigate.toPluginPanel("usage")}
-          className="text-xs font-medium text-primary hover:underline"
-        >
-          View all →
-        </button>
-      </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <Button variant="ghost" size="icon" className="size-8 [&_svg]:size-3.5" onClick={refetch}
+            disabled={refreshing} aria-label="Refresh usage">
+            <Icon name="RotateCcw" className={cn("size-3.5", refreshing && "animate-spin")} />
+          </Button>
+          <Button variant="outline" size="sm" className="h-8" onClick={() => navigate.toPluginPanel("usage")}>
+            View all
+          </Button>
+        </div>
+      </header>
 
-      {previewAccounts.length === 0 && (
-        <p className="mt-2.5 text-xs text-muted-foreground">
+      {loading && !board ? (
+        <div className="mt-3 grid grid-cols-[repeat(auto-fill,minmax(min(100%,15rem),1fr))] gap-2.5" aria-hidden>
+          {[0, 1, 2].map((i) => <div key={i} className="h-28 animate-pulse rounded-lg bg-muted/50" />)}
+        </div>
+      ) : accounts.length === 0 ? (
+        <p className="mt-3 text-sm text-muted-foreground">
           {error ? "Usage could not be loaded. Check the Usagi plugin settings." : "No accounts reporting yet."}
         </p>
+      ) : (
+        <div className="mt-3 grid grid-cols-[repeat(auto-fill,minmax(min(100%,15rem),1fr))] gap-2.5">
+          {accounts.map((item) => (
+            <AccountTile key={item.account.id} item={item} providers={board?.providers} icons={icons} />
+          ))}
+        </div>
       )}
-      <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
-        {previewAccounts.map((item) => {
-          const acc = item.account;
-          const u = item.usage;
-          const primaryMeter = u?.meters?.[0];
-          return (
-            <div
-              key={acc.id}
-              className="flex flex-col justify-between rounded-md border border-border/60 bg-muted/20 p-2 text-xs"
-            >
-              <div className="mb-1 flex items-center justify-between gap-1">
-                <div className="flex min-w-0 items-center gap-1.5">
-                  <ProviderIcon
-                    provider={acc.provider}
-                    size={13}
-                    svg={icons[acc.provider]}
-                  />
-                  <span className="truncate text-[11px] font-medium text-foreground">
-                    {providerLabel(board?.providers, acc.provider)}
-                  </span>
-                </div>
-                {u?.plan ? (
-                  <span className="shrink-0 text-[9px] uppercase text-muted-foreground">
-                    {u.plan}
-                  </span>
-                ) : null}
-              </div>
-
-              {primaryMeter ? (
-                <MeterBar meter={primaryMeter} compact />
-              ) : (
-                <span className="text-[10px] text-muted-foreground">No active meters</span>
-              )}
-            </div>
-          );
-        })}
-      </div>
-    </div>
+    </section>
   );
 }
 
