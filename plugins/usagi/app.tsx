@@ -7,7 +7,8 @@ import {
   useSettings,
 } from "@get-bb/plugin-sdk/app";
 import type { rpcContract } from "./server";
-import type { UsagiBoardData } from "./lib/types";
+import type { UsagiBoardData, UsagiMeter } from "./lib/types";
+import { clampPercent, formatResetCountdown, meterFillColor } from "./lib/format";
 import { providerLabel, type UsagiProviderIcons } from "./lib/types";
 import { AccountTile } from "./components/account-tile";
 import { ProviderIcon, RabbitIcon } from "./components/provider-icons";
@@ -282,6 +283,64 @@ function UsagiDashboardPage() {
 }
 
 
+/** One account in the homepage strip: every meter on one dense line each. */
+function MiniTile({ item, providers, icons }: {
+  item: UsagiBoardData["accounts"][number];
+  providers: UsagiBoardData["providers"];
+  icons: UsagiProviderIcons;
+}) {
+  const { account, usage } = item;
+  const meters = usage?.meters ?? [];
+  const failed = usage?.status === "error" || account.authStatus === "reauth_required";
+  return (
+    <div className="flex min-w-0 flex-col gap-1 rounded-md border border-border/70 bg-background/40 px-2 py-1.5">
+      <div className="flex min-w-0 items-center gap-1.5">
+        <ProviderIcon provider={account.provider} size={12} svg={icons[account.provider]} />
+        <span className="shrink-0 text-xs font-semibold text-foreground">{providerLabel(providers, account.provider)}</span>
+        <span className="min-w-0 truncate text-[11px] text-muted-foreground" title={account.name}>{account.name}</span>
+        {usage?.plan ? <span className="ml-auto shrink-0 text-[9px] uppercase text-muted-foreground">{usage.plan}</span> : null}
+      </div>
+      {failed ? (
+        <p className="line-clamp-2 text-[11px] leading-snug text-rose-500" title={usage?.error}>
+          {usage?.error || "Sign in again"}
+        </p>
+      ) : meters.length === 0 ? (
+        <p className="text-[11px] text-muted-foreground">No usage reported</p>
+      ) : (
+        meters.map((meter) => <MiniMeter key={meter.id} meter={meter} />)
+      )}
+    </div>
+  );
+}
+
+function MiniMeter({ meter }: { meter: UsagiMeter }) {
+  const hasLimit = meter.limit != null && meter.limit > 0;
+  const used = meter.usedPercent != null ? clampPercent(meter.usedPercent)
+    : hasLimit && meter.remaining != null ? clampPercent(((meter.limit! - meter.remaining) / meter.limit!) * 100)
+      : hasLimit && meter.used != null ? clampPercent((meter.used / meter.limit!) * 100) : null;
+  const left = used != null ? 100 - used : null;
+  const reset = meter.resetsAt ? formatResetCountdown(meter.resetsAt) : null;
+  const value = left != null
+    ? `${Math.round(left)}%`
+    : meter.used != null
+      ? meter.unit === "USD" ? `$${meter.used.toFixed(2)}` : `${meter.used.toLocaleString()}`
+      : "\u2014";
+  const colors = used != null ? meterFillColor(used) : null;
+  const hasReset = reset != null && reset !== "\u2014";
+  return (
+    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_3rem_auto] items-center gap-1.5 text-[11px] leading-tight"
+      title={`${meter.label}${left != null ? `: ${Math.round(left)}% left` : ""}${hasReset ? `, resets in ${reset}` : ""}`}>
+      <span className="truncate text-foreground/85">{meter.label}</span>
+      <span className="h-1 overflow-hidden rounded-full bg-muted">
+        {left != null && colors ? <span className={`block h-full rounded-full ${colors.bg}`} style={{ width: `${left}%` }} /> : null}
+      </span>
+      <span className="whitespace-nowrap text-right font-mono tabular-nums text-muted-foreground">
+        {value}{hasReset ? <span className="text-muted-foreground/70"> {reset}</span> : null}
+      </span>
+    </div>
+  );
+}
+
 /** Homepage Section: every account with its full meters. */
 function UsagiHomepageSection() {
   const { board, icons, loading, refreshing, error, refetch } = useUsagiBoard();
@@ -292,16 +351,11 @@ function UsagiHomepageSection() {
   if (settingsValues?.showHomepageCard === false) return null;
 
   return (
-    <section aria-label="AI usage" className="@container rounded-xl border border-border bg-card p-3 shadow-2xs sm:p-4">
+    <section aria-label="Usagi" className="@container rounded-xl border border-border bg-card p-3 shadow-2xs sm:p-4">
       <header className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
           <RabbitIcon size={16} className="shrink-0 text-primary" />
-          <h2 className="truncate text-sm font-semibold text-foreground">AI usage</h2>
-          {board ? (
-            <span className="hidden text-xs text-muted-foreground @min-[360px]:inline">
-              · {accounts.length} {accounts.length === 1 ? "account" : "accounts"}
-            </span>
-          ) : null}
+          <h2 className="truncate text-sm font-semibold text-foreground">Usagi</h2>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
           <Button variant="ghost" size="icon" className="size-8 [&_svg]:size-3.5" onClick={refetch}
@@ -315,17 +369,19 @@ function UsagiHomepageSection() {
       </header>
 
       {loading && !board ? (
-        <div className="mt-3 grid grid-cols-[repeat(auto-fill,minmax(min(100%,15rem),1fr))] gap-2.5" aria-hidden>
-          {[0, 1, 2].map((i) => <div key={i} className="h-28 animate-pulse rounded-lg bg-muted/50" />)}
+        <div className="mt-2.5 grid grid-flow-col grid-rows-2 auto-cols-[minmax(12.5rem,1fr)] gap-2 overflow-hidden" aria-hidden>
+          {[0, 1, 2, 3, 4, 5].map((i) => <div key={i} className="h-16 animate-pulse rounded-md bg-muted/50" />)}
         </div>
       ) : accounts.length === 0 ? (
         <p className="mt-3 text-sm text-muted-foreground">
           {error ? "Usage could not be loaded. Check the Usagi plugin settings." : "No accounts reporting yet."}
         </p>
       ) : (
-        <div className="mt-3 grid grid-cols-[repeat(auto-fill,minmax(min(100%,15rem),1fr))] gap-2.5">
+        // Two rows at most: accounts flow into columns, and the strip scrolls
+        // sideways when the columns do not fit, so nothing is cut.
+        <div className="mt-2.5 grid grid-flow-col grid-rows-2 auto-cols-[minmax(12.5rem,1fr)] gap-2 overflow-x-auto pb-1 [scrollbar-width:thin]">
           {accounts.map((item) => (
-            <AccountTile key={item.account.id} item={item} providers={board?.providers} icons={icons} />
+            <MiniTile key={item.account.id} item={item} providers={board?.providers} icons={icons} />
           ))}
         </div>
       )}
