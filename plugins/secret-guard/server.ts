@@ -18,7 +18,7 @@ import { join } from "node:path";
 import { defineRpcContract, type BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import { hostContract } from "./contract.js";
-import { ENV_NAME_RE, PLUGIN_ID, PROVIDER_ID, RAW_SECRET_RE, envName, excerpt } from "./shared.js";
+import { ENV_NAME_RE, PLUGIN_ID, PROVIDER_ID, RAW_SECRET_RE, envName, excerpt, pillLabel } from "./shared.js";
 
 const KV_PREFIX = "secret:";
 const PENDING_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -172,6 +172,11 @@ export default async function plugin(bb: BbPluginApi) {
     itemId.startsWith(`${PROVIDER_ID}:`) ? itemId.slice(PROVIDER_ID.length + 1) : itemId;
   const scan = async (text: string) => (gitleaks ? runGitleaks(gitleaks, text) : []);
 
+  // Threads that hold a secret. Only they get secret_exec (configure below is
+  // synchronous, so this is kept in memory).
+  const threadsWithSecrets = new Set<string>();
+  for (const s of await all()) if (s.threadId) threadsWithSecrets.add(s.threadId);
+
   // Pills made in a new-thread composer and never sent expire after a week.
   for (const s of await all()) {
     if (s.threadId === null && Date.now() - s.createdAt > PENDING_TTL_MS) await kv.delete(KV_PREFIX + s.id);
@@ -182,7 +187,20 @@ export default async function plugin(bb: BbPluginApi) {
       const id = await newId();
       const shown = excerpt(value);
       await save({ id, threadId, excerpt: shown, length: value.length, createdAt: Date.now(), ...encrypt(id, value) });
-      return { id, label: shown };
+      if (threadId && !threadsWithSecrets.has(threadId)) {
+        threadsWithSecrets.add(threadId);
+        // A running agent session keeps the tools it started with. Release an
+        // idle thread's runtime so the next message starts a session that has
+        // secret_exec. The pill is inserted only after this returns, so the
+        // message cannot be sent mid-stop. A busy thread is left alone.
+        try {
+          const thread = await bb.sdk.threads.get({ threadId });
+          if (thread.status === "idle") await bb.sdk.threads.stop({ threadId });
+        } catch (error) {
+          bb.log.warn(`could not refresh thread ${threadId}: ${String(error)}`);
+        }
+      }
+      return { id, label: pillLabel(value) };
     },
     secret_scan: async ({ text }) => ({ available: Boolean(gitleaks), findings: await scan(text) }),
     secret_reveal: async ({ id }) => {
@@ -235,7 +253,10 @@ export default async function plugin(bb: BbPluginApi) {
     for (const id of pillIds(ctx.input.blocks)) {
       const s = await load(id);
       if (!s) continue; // resolve() reports a missing secret
-      if (s.threadId === null) await save({ ...s, threadId: ctx.thread.id });
+      if (s.threadId === null) {
+        await save({ ...s, threadId: ctx.thread.id });
+        threadsWithSecrets.add(ctx.thread.id);
+      }
       else if (s.threadId !== ctx.thread.id) {
         return { action: "reject", message: "Secret Guard: a 🔒 secret in this message belongs to another thread. Paste it again here." };
       }
@@ -245,6 +266,7 @@ export default async function plugin(bb: BbPluginApi) {
 
   bb.events.on("thread.deleted", async ({ thread }) => {
     for (const s of await all()) if (s.threadId === thread.id) await kv.delete(KV_PREFIX + s.id);
+    threadsWithSecrets.delete(thread.id);
   });
 
   const host = bb.hosts.experimental_client({ contract: hostContract });
@@ -295,6 +317,12 @@ export default async function plugin(bb: BbPluginApi) {
       return { content: [{ type: "text", text: scrub(body, values) }], isError: result.exitCode !== 0 };
     },
   });
+
+  // Offer secret_exec (and its instructions) only where a secret exists.
+  bb.agents.configure((context) => ({
+    tools: threadsWithSecrets.has(context.thread.id) ? ["secret_exec"] : [],
+    skills: [],
+  }));
 
   bb.log.info(`secret-guard loaded (gitleaks: ${gitleaks ?? "off"})`);
 }

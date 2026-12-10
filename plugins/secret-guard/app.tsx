@@ -116,19 +116,20 @@ ${PILL} {
 }
 ${PILL}:hover { background: color-mix(in oklab, currentColor 45%, transparent) !important; }
 ${PILL} svg { display: none !important; }
+${PILL} .truncate,
+${PILL}[data-secret-revealed]::after {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.92em;
+  letter-spacing: 0;
+  white-space: pre;
+}
 ${PILL} .truncate { color: transparent !important; user-select: none; }
 ${PILL}[data-secret-revealed] {
   background: color-mix(in oklab, currentColor 10%, transparent) !important;
   cursor: text;
 }
 ${PILL}[data-secret-revealed] .truncate { display: none; }
-${PILL}[data-secret-revealed]::after {
-  content: attr(data-secret-value);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 0.92em;
-  user-select: text;
-  white-space: pre;
-}
+${PILL}[data-secret-revealed]::after { content: attr(data-secret-value); user-select: text; }
 `;
 
 function secretIdOf(pill: Element): string | null {

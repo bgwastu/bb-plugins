@@ -14,7 +14,13 @@ export const markerValue = (m: RegExpExecArray) => m[1]!;
 export const envName = (id: string) => `SECRET_${id}`;
 export const ENV_NAME_RE = /\bSECRET_([a-z0-9]{6})\b/g;
 
-/** What a pill and the agent show instead of the value. */
+/**
+ * The pill's stored text: one bullet per character, so the hidden spoiler is
+ * exactly as wide as the revealed value (both are drawn in a monospace font).
+ */
+export const pillLabel = (value: string) => "•".repeat(Math.min(value.length, 256));
+
+/** What the agent is told instead of the value. */
 export function excerpt(value: string): string {
   const v = value.trim();
   // Only long tokens show their ends; 8 characters of a short password is too much.
