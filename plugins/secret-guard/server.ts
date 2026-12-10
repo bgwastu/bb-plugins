@@ -1,6 +1,6 @@
 // Secret Guard: keep secrets out of chat history and out of the AI's context.
 //
-// - The composer swaps `##{value}##`, or anything gitleaks recognizes, for a
+// - The composer swaps `##value##`, or anything gitleaks recognizes, for a
 //   🔒 pill (app.tsx). The value is stored encrypted here; the message keeps
 //   only the pill.
 // - At send time the pill becomes agent-only text: an excerpt plus the env
@@ -8,7 +8,7 @@
 // - `secret_exec` runs a command on the thread's machine with the referenced
 //   secrets in its environment and scrubs them from the output.
 // - Secrets belong to one thread. They are wiped when the thread is deleted.
-// - A message that still contains a raw `##{...}##` or a detected secret is
+// - A message that still contains a raw `##...##` or a detected secret is
 //   rejected before it reaches the thread.
 import { spawn } from "node:child_process";
 import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from "node:crypto";
@@ -213,7 +213,7 @@ export default async function plugin(bb: BbPluginApi) {
   bb.experimental_hooks.on("message.dispatch", async (ctx) => {
     const text = ctx.input.text;
     if (RAW_SECRET_RE.test(text)) {
-      return { action: "reject", message: "Secret Guard: this message has an unhidden ##{...}## secret, so it was not sent." };
+      return { action: "reject", message: "Secret Guard: this message has an unhidden ##...## secret, so it was not sent." };
     }
     const found = await scan(text).catch(() => [] as Finding[]);
     if (found.length > 0) {

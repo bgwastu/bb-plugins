@@ -1,16 +1,15 @@
 // Secret Guard composer watcher.
 //
-// An invisible composer banner watches the draft and swaps secrets for 🔒
-// pills:
-// - `##{value}##` is hidden at once;
-// - anything gitleaks recognizes is hidden after a short pause, with Undo
-//   in case it was not really a secret.
+// An invisible composer banner watches the draft and swaps secrets for
+// spoiler pills:
+// - `##value##` is hidden at once;
+// - anything gitleaks recognizes is hidden after a short pause.
 // The value goes to the server (stored encrypted); the draft keeps only the pill.
+// A content script styles these pills as spoilers everywhere in the app.
 import { useEffect, useRef } from "react";
-import { toast } from "sonner";
 import { definePluginApp, useComposer, useRpc } from "@get-bb/plugin-sdk/app";
 import type { rpcContract } from "./server";
-import { PLUGIN_ID, PROVIDER_ID, RAW_SECRET_RE } from "./shared";
+import { PLUGIN_ID, PROVIDER_ID, RAW_SECRET_RE, markerValue } from "./shared";
 
 const SCAN_DELAY_MS = 500;
 /** Skip gitleaks unless the draft has a token-like run of 16+ characters. */
@@ -41,26 +40,10 @@ function insertPill(composer: Composer, raw: string, id: string, label: string):
   return done;
 }
 
-/** Put the raw text back in place of the pill with this id. */
-function removePill(composer: Composer, id: string, raw: string) {
-  composer.replace((current) => {
-    const pill = current.mentions.find((m) => m.kind === "plugin" && m.pluginId === PLUGIN_ID && m.id === id);
-    if (!pill) return current;
-    const delta = raw.length - (pill.to - pill.from);
-    return {
-      text: current.text.slice(0, pill.from) + raw + current.text.slice(pill.to),
-      mentions: current.mentions
-        .filter((m) => m !== pill)
-        .map((m) => (m.from >= pill.to ? { ...m, from: m.from + delta, to: m.to + delta } : m)),
-    };
-  });
-}
-
 function SecretWatcher() {
   const composer = useComposer();
   const rpc = useRpc<typeof rpcContract>();
   const busy = useRef(false);
-  const ignored = useRef(new Set<string>());
   const scanAvailable = useRef(true);
   const text = composer.draft.text;
 
@@ -69,25 +52,24 @@ function SecretWatcher() {
 
   const hide = async (raw: string, value: string) => {
     const { id, label } = await rpc.call("secret_put", { value, threadId });
-    return insertPill(composer, raw, id, label) ? id : null;
+    return insertPill(composer, raw, id, label);
   };
 
-  // `##{value}##`: hide immediately.
+  // `##value##`: hide immediately.
   useEffect(() => {
     const match = RAW_SECRET_RE.exec(text);
     if (!match || busy.current) return;
     busy.current = true;
-    hide(match[0], match[1]!)
-      .then((id) => {
-        if (id) toast("🔒 Secret hidden", { description: "Only the agent's tools can use it." });
+    hide(match[0], markerValue(match))
+      .catch(() => {
+        // The server still refuses to send a raw ##...## secret.
       })
-      .catch(() => toast.error("Couldn't hide the secret. Remove it before sending."))
       .finally(() => {
         busy.current = false;
       });
   }, [text]);
 
-  // Detected secrets: scan after a pause, hide with Undo.
+  // Detected secrets: scan after a short pause.
   useEffect(() => {
     if (!scanAvailable.current || !TOKEN_LIKE_RE.test(text)) return;
     const timer = setTimeout(async () => {
@@ -96,21 +78,7 @@ function SecretWatcher() {
       try {
         const { available, findings } = await rpc.call("secret_scan", { text });
         scanAvailable.current = available;
-        for (const f of findings) {
-          if (ignored.current.has(f.secret)) continue;
-          const id = await hide(f.secret, f.secret);
-          if (!id) continue;
-          toast("🔒 Secret hidden", {
-            description: `Looked like ${f.rule}.`,
-            action: {
-              label: "Undo",
-              onClick: () => {
-                ignored.current.add(f.secret);
-                removePill(composer, id, f.secret);
-              },
-            },
-          });
-        }
+        for (const f of findings) await hide(f.secret, f.secret);
       } catch {
         // Detection is best effort; the server still blocks raw secrets on send.
       } finally {
@@ -123,9 +91,38 @@ function SecretWatcher() {
   return null;
 }
 
+/** Draw this plugin's pills as spoilers: a muted bar, blurred until hovered. */
+const SPOILER_CSS = `
+[data-prompt-mention-resource*='"pluginId":"${PLUGIN_ID}"'] {
+  background: color-mix(in oklab, currentColor 14%, transparent) !important;
+  border-color: transparent !important;
+  border-radius: 4px !important;
+  padding-left: 6px !important;
+  padding-right: 6px !important;
+  cursor: default;
+}
+[data-prompt-mention-resource*='"pluginId":"${PLUGIN_ID}"'] svg { display: none !important; }
+[data-prompt-mention-resource*='"pluginId":"${PLUGIN_ID}"'] .truncate {
+  filter: blur(5px);
+  transition: filter 120ms ease;
+  user-select: none;
+}
+[data-prompt-mention-resource*='"pluginId":"${PLUGIN_ID}"']:hover .truncate { filter: none; }
+`;
+
 export default definePluginApp((app) => {
   app.composer.customize({
     id: "secret-watcher",
     banners: [{ id: "watcher", chrome: "bare", component: SecretWatcher }],
+  });
+  app.contentScripts.register({
+    id: "spoiler-pills",
+    mount() {
+      const style = document.createElement("style");
+      style.dataset.secretGuard = "spoiler";
+      style.textContent = SPOILER_CSS;
+      document.head.append(style);
+      return () => style.remove();
+    },
   });
 });
