@@ -35,6 +35,11 @@ export const rpcContract = defineRpcContract({
     input: z.object({ text: z.string().max(200_000) }).strict(),
     output: z.object({ available: z.boolean(), findings: z.array(findingSchema) }),
   },
+  /** The user's own client reveals a spoiler. Agents have no route to this. */
+  secret_reveal: {
+    input: z.object({ id: z.string().regex(/^[a-z0-9]{6}$/) }).strict(),
+    output: z.object({ value: z.string().nullable() }),
+  },
 });
 
 interface StoredSecret {
@@ -180,6 +185,10 @@ export default async function plugin(bb: BbPluginApi) {
       return { id, label: shown };
     },
     secret_scan: async ({ text }) => ({ available: Boolean(gitleaks), findings: await scan(text) }),
+    secret_reveal: async ({ id }) => {
+      const s = await load(id);
+      return { value: s ? decrypt(s) : null };
+    },
   });
 
   bb.ui.registerMentionProvider({

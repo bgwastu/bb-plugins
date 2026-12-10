@@ -50,6 +50,11 @@ function SecretWatcher() {
   const scope = composer.scope;
   const threadId = scope.kind === "thread" || scope.kind === "queued-message" ? scope.threadId : null;
 
+  // Lend this RPC client to the spoiler content script, which cannot use hooks.
+  useEffect(() => {
+    revealClient = rpc;
+  }, [rpc]);
+
   const hide = async (raw: string, value: string) => {
     const { id, label } = await rpc.call("secret_put", { value, threadId });
     return insertPill(composer, raw, id, label);
@@ -91,24 +96,63 @@ function SecretWatcher() {
   return null;
 }
 
-/** Draw this plugin's pills as spoilers: a muted bar, blurred until hovered. */
+// ---------- spoilers ----------
+//
+// Every secret pill is drawn as a Reddit-style spoiler: a solid block. Clicking
+// it fetches the real value from the server and shows it in place; clicking
+// again hides it. The value only ever lives in the page, never in the message.
+
+let revealClient: ReturnType<typeof useRpc<typeof rpcContract>> | null = null;
+
+const PILL = `[data-prompt-mention-resource*='"pluginId":"${PLUGIN_ID}"']`;
 const SPOILER_CSS = `
-[data-prompt-mention-resource*='"pluginId":"${PLUGIN_ID}"'] {
-  background: color-mix(in oklab, currentColor 14%, transparent) !important;
+${PILL} {
+  background: color-mix(in oklab, currentColor 55%, transparent) !important;
   border-color: transparent !important;
-  border-radius: 4px !important;
-  padding-left: 6px !important;
-  padding-right: 6px !important;
-  cursor: default;
+  border-radius: 3px !important;
+  padding: 0 6px !important;
+  cursor: pointer;
+  transition: background-color 120ms ease;
 }
-[data-prompt-mention-resource*='"pluginId":"${PLUGIN_ID}"'] svg { display: none !important; }
-[data-prompt-mention-resource*='"pluginId":"${PLUGIN_ID}"'] .truncate {
-  filter: blur(5px);
-  transition: filter 120ms ease;
-  user-select: none;
+${PILL}:hover { background: color-mix(in oklab, currentColor 45%, transparent) !important; }
+${PILL} svg { display: none !important; }
+${PILL} .truncate { color: transparent !important; user-select: none; }
+${PILL}[data-secret-revealed] {
+  background: color-mix(in oklab, currentColor 10%, transparent) !important;
+  cursor: text;
 }
-[data-prompt-mention-resource*='"pluginId":"${PLUGIN_ID}"']:hover .truncate { filter: none; }
+${PILL}[data-secret-revealed] .truncate { display: none; }
+${PILL}[data-secret-revealed]::after {
+  content: attr(data-secret-value);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.92em;
+  user-select: text;
+  white-space: pre;
+}
 `;
+
+function secretIdOf(pill: Element): string | null {
+  try {
+    const resource = JSON.parse(pill.getAttribute("data-prompt-mention-resource") ?? "") as { itemId?: string };
+    const itemId = resource.itemId ?? "";
+    return itemId.startsWith(`${PROVIDER_ID}:`) ? itemId.slice(PROVIDER_ID.length + 1) : itemId || null;
+  } catch {
+    return null;
+  }
+}
+
+async function toggleSpoiler(pill: HTMLElement) {
+  if (pill.hasAttribute("data-secret-revealed")) {
+    pill.removeAttribute("data-secret-revealed");
+    pill.removeAttribute("data-secret-value");
+    return;
+  }
+  const id = secretIdOf(pill);
+  if (!id || !revealClient) return;
+  const { value } = await revealClient.call("secret_reveal", { id });
+  pill.setAttribute("data-secret-value", value ?? "(secret no longer exists)");
+  pill.setAttribute("data-secret-revealed", "");
+}
 
 export default definePluginApp((app) => {
   app.composer.customize({
@@ -122,7 +166,24 @@ export default definePluginApp((app) => {
       style.dataset.secretGuard = "spoiler";
       style.textContent = SPOILER_CSS;
       document.head.append(style);
-      return () => style.remove();
+
+      const onClick = (event: MouseEvent) => {
+        const pill = (event.target as Element | null)?.closest?.(PILL);
+        if (!(pill instanceof HTMLElement)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        void toggleSpoiler(pill).catch(() => undefined);
+      };
+      document.addEventListener("click", onClick, true);
+
+      return () => {
+        document.removeEventListener("click", onClick, true);
+        style.remove();
+        document.querySelectorAll(`${PILL}[data-secret-revealed]`).forEach((pill) => {
+          pill.removeAttribute("data-secret-revealed");
+          pill.removeAttribute("data-secret-value");
+        });
+      };
     },
   });
 });
