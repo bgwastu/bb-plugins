@@ -62,9 +62,8 @@ same history. It publishes tools in pages of 100. It is stateless and does not
 send server-initiated notifications; clients read the latest tool list when
 they reconnect or refresh it.
 
-Provider-native MCP configuration is still provider-owned. Add this endpoint
-to a provider and disable its duplicate native servers using that provider's
-settings. MCP Hub never edits provider config files.
+This endpoint is for MCP clients launched outside BB. BB-launched agents get
+MCP Hub tools through BB directly.
 
 ## Errors are answers, not dead connections
 
@@ -131,28 +130,17 @@ throws the authorization code away, while a panel URL is an ordinary app URL.
 The code is then exchanged over the panel's authenticated `oauth_resolve` /
 `oauth_complete` RPC.
 
-## Provider MCP sources
+## Provider MCP controls
 
-MCP Hub registers connected servers as ordinary BB agent tools and also
-publishes them through the plugin endpoint above. The separate `bb mcp`
-endpoint lets external clients control BB; it does not publish the servers
-connected here.
+BB-launched agents get MCP Hub tools directly. The Claude Code connector switch
+in plugin settings disables Claude.ai account connectors; it does not disable
+servers from Claude user/project configuration. Other providers can still load
+their own MCP sources alongside Hub tools. Enforcing one MCP source per
+BB-launched provider requires provider-launch controls in BB.
 
-BB currently exposes Claude Code, Codex, Pi, and Antigravity CLI as providers.
-Each provider can also load MCP tools from its own account or configuration:
-
-| Provider | Provider-native MCP source | How to use the BB endpoint |
-| --- | --- | --- |
-| Claude Code | Connectors attached to the signed-in claude.ai account, plus user and project MCP config | Add the endpoint as an HTTP server. BB disables claude.ai account connectors by default for Claude Code threads started by BB with `ENABLE_CLAUDEAI_MCP_SERVERS=false`; user and project servers can still load. Claude Code's `--strict-mcp-config` can restrict loaded servers, but this plugin cannot pass provider launch flags. See [Claude Code environment variables](https://code.claude.com/docs/en/env-vars) and [MCP configuration](https://code.claude.com/docs/en/mcp). |
-| Codex | ChatGPT app/connector integrations and MCP servers in `config.toml` | Add the endpoint as a remote HTTP server. Codex app integrations and configured `mcp_servers` remain separate provider settings. See [Codex configuration](https://developers.openai.com/codex/config-reference) and [MCP servers](https://developers.openai.com/codex/mcp). |
-| Pi | User `~/.pi/agent/mcp.json`, project `.pi/mcp.json`, and extension-registered servers | Add the endpoint as an HTTP server. Pi's `--no-mcp` flag can disable native servers for one run, but this plugin cannot pass provider launch flags. See [Pi MCP servers](https://docs.pi.dev/latest/mcp). |
-| Antigravity CLI | Global `~/.gemini/config/mcp_config.json`, workspace `.agents/mcp_config.json`, and plugin MCP servers | Add the endpoint as an HTTP server. Provider-native servers remain configured separately. See [Antigravity MCP configuration](https://antigravity.google/docs/mcp/). |
-
-The endpoint lets each provider use the Hub as its single configured source.
-It does not silently remove servers from provider settings. Automatically
-enforcing an exclusive MCP source inside BB-managed provider launches needs BB
-core support for per-provider arguments or isolated MCP configuration; that
-code is not part of this plugin repository.
+Agents launched outside BB do not inherit the Hub connection. Add the endpoint
+and token to that client's MCP configuration, and manage duplicate sources in
+that client.
 
 ## Upgrading from 0.1
 

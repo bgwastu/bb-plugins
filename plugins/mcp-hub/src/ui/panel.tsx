@@ -194,9 +194,9 @@ export function McpPanel({ subPath }: { subPath: string }) {
 
         <details className="rounded-lg border bg-card">
           <summary className="cursor-pointer list-none px-4 py-3 [&::-webkit-details-marker]:hidden">
-            <span className="text-sm font-medium">Use BB MCP Hub in other agents</span>
+            <span className="text-sm font-medium">Connect an agent outside BB</span>
             <span className="mt-1 block text-sm text-muted-foreground">
-              Point each provider at this one endpoint to use the same BB servers and switches.
+              Use the Hub endpoint when you launch an MCP client outside BB.
             </span>
           </summary>
           <div className="space-y-3 border-t px-4 py-3 text-sm">
@@ -209,46 +209,7 @@ export function McpPanel({ subPath }: { subPath: string }) {
               <code>bb plugin token mcp-hub</code>. Calls use the Hub’s server and tool switches.
             </p>
             <p className="text-muted-foreground">
-              Use HTTPS except for a loopback BB address. This endpoint does not rewrite provider configuration or
-              disable other native MCP servers automatically.
-            </p>
-          </div>
-        </details>
-
-        <details className="rounded-lg border bg-card">
-          <summary className="cursor-pointer list-none px-4 py-3 [&::-webkit-details-marker]:hidden">
-            <span className="text-sm font-medium">Avoid duplicate MCP tools</span>
-            <span className="mt-1 block text-sm text-muted-foreground">
-              Providers can load their own MCP servers alongside BB tools. Expand for provider-specific controls.
-            </span>
-          </summary>
-          <div className="space-y-3 border-t px-4 py-3 text-sm">
-            <p className="text-muted-foreground">
-              Agents are instructed to prefer a matching Hub tool and avoid making the same change through both tools.
-              This does not unload provider MCP servers.
-            </p>
-            <ul className="space-y-2">
-              <li>
-                <strong>Claude Code:</strong> BB disables claude.ai account connectors by default. User and project
-                servers can still load; <code>--strict-mcp-config</code> requires provider launch configuration. See{" "}
-                <a className="underline underline-offset-2" href="https://code.claude.com/docs/en/mcp">Claude MCP docs</a>.
-              </li>
-              <li>
-                <strong>Codex:</strong> set <code>features.apps = false</code> in <code>config.toml</code> to disable
-                app integrations. Configured <code>mcp_servers</code> are separate. See{" "}
-                <a className="underline underline-offset-2" href="https://developers.openai.com/codex/config-reference">Codex config</a>.
-              </li>
-              <li>
-                <strong>Pi:</strong> run with <code>pi --no-mcp</code> to disable its MCP servers for that session. See{" "}
-                <a className="underline underline-offset-2" href="https://docs.pi.dev/latest/mcp">Pi MCP docs</a>.
-              </li>
-              <li>
-                <strong>Antigravity:</strong> disable configured servers individually with <code>agy mcp disable &lt;name&gt;</code>.
-                See <a className="underline underline-offset-2" href="https://antigravity.google/docs/mcp/">Antigravity MCP docs</a>.
-              </li>
-            </ul>
-            <p className="text-muted-foreground">
-              These provider controls are not applied automatically by MCP Hub. Their settings stay intact outside BB.
+              Use HTTPS except for a loopback BB address. BB-launched agents receive Hub tools through BB directly.
             </p>
           </div>
         </details>

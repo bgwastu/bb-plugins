@@ -20,9 +20,8 @@ export function registerProviderEnv(bb: BbPluginApi): void {
       type: "boolean",
       label: "Disable claude.ai connectors",
       description:
-        "On by default for Claude Code threads started by BB. This stops connectors attached to your claude.ai account "
-        + "while MCP Hub tools remain available. It does not disable MCP servers configured in ~/.claude.json or "
-        + "project .mcp.json files. Codex, Pi, and Antigravity MCP settings are managed separately.",
+        "On by default for Claude Code threads started by BB. Disables only connectors fetched from your claude.ai account; "
+        + "user and project MCP servers are not affected.",
       default: true,
     },
   });
