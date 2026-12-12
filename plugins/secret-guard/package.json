@@ -11,7 +11,7 @@
   },
   "bb": {
     "name": "Secret Guard [Experimental]",
-    "description": "Redacts secrets you type as $${value}$$ into thread-scoped pills; agents use them through secret_exec without seeing the value.",
+    "description": "Hides secrets typed as ##secret## behind a four-bullet marker; agents use them through secret_exec without seeing the value.",
     "branding": {
       "icon": "Lock"
     },

@@ -30,21 +30,29 @@ export function AccountTile({ item, providers, icons, compact = false }: Account
   const hasDetails = detailMeters.length > 0;
 
   return (
-    <div className="group flex flex-col justify-between min-w-0 rounded-lg border border-border/70 bg-background/40 p-3 text-card-foreground transition-colors hover:border-border">
+    <div
+      className={`group flex min-w-0 flex-col justify-between border border-border/70 bg-background/40 text-card-foreground transition-colors hover:border-border ${
+        compact ? "rounded-md p-2" : "rounded-lg p-2.5"
+      }`}
+    >
       <div>
         {/* Compact Header */}
         <div className="flex items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-2">
-            <div className="flex size-6.5 shrink-0 items-center justify-center rounded-md border border-border/60 bg-muted/40 text-foreground transition-colors group-hover:bg-muted">
+          <div className={`flex min-w-0 items-center ${compact ? "gap-1.5" : "gap-2"}`}>
+            <div
+              className={`flex shrink-0 items-center justify-center rounded-md border border-border/60 bg-muted/40 text-foreground transition-colors group-hover:bg-muted ${
+                compact ? "size-5" : "size-6"
+              }`}
+            >
               <ProviderIcon
                 provider={account.provider}
-                size={15}
+                size={compact ? 12 : 14}
                 svg={icons?.[account.provider]}
               />
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
-                <span className="truncate text-sm font-semibold tracking-tight text-foreground">
+                <span className={`truncate font-semibold tracking-tight text-foreground ${compact ? "text-xs" : "text-[13px]"}`}>
                   {label}
                 </span>
                 {usage?.plan ? (
@@ -53,7 +61,7 @@ export function AccountTile({ item, providers, icons, compact = false }: Account
                   </span>
                 ) : null}
               </div>
-              <p className="truncate text-xs leading-tight text-muted-foreground" title={account.name}>
+              <p className={`truncate leading-tight text-muted-foreground ${compact ? "text-[10px]" : "text-[11px]"}`} title={account.name}>
                 {account.name}
               </p>
             </div>
@@ -68,20 +76,20 @@ export function AccountTile({ item, providers, icons, compact = false }: Account
 
         {/* Status / Error */}
         {usage?.status === "error" ? (
-          <div className="mt-2 rounded border border-rose-500/20 bg-rose-500/10 p-1.5 text-[11px] text-rose-500">
+          <div className="mt-1.5 rounded border border-rose-500/20 bg-rose-500/10 p-1.5 text-[10px] text-rose-500">
             {usage.error || "Failed to fetch usage"}
           </div>
         ) : null}
 
         {/* Compact Meters List */}
         {meters.length > 0 ? (
-          <div className="mt-3 flex flex-col gap-2.5">
+          <div className={`flex flex-col ${compact ? "mt-2 gap-2" : "mt-2.5 gap-2"}`}>
             {meters.map((meter) => (
               <MeterBar key={meter.id} meter={meter} compact={compact} />
             ))}
           </div>
         ) : !usage ? (
-          <div className="mt-2 text-[11px] text-muted-foreground">No usage reported</div>
+          <div className="mt-1.5 text-[10px] text-muted-foreground">No usage reported</div>
         ) : null}
 
         {/* Expandable Model Breakdown */}

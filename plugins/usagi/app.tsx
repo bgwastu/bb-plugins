@@ -161,7 +161,7 @@ function UsagiDashboardPage() {
 
   return (
     <div className="@container h-full min-h-0 flex-1 overflow-y-auto bg-background">
-      <div className="mx-auto box-border w-full max-w-6xl space-y-3 px-3.5 pb-8 pt-3 md:px-5">
+      <div className="mx-auto box-border w-full max-w-6xl space-y-2.5 px-3 pb-6 pt-2 md:px-4">
         {error ? (
           <div role="alert" className="flex items-start gap-2 rounded-lg border border-destructive/20 bg-destructive/10 p-2.5 text-xs text-destructive">
             <Icon name="AlertTriangle" className="size-3.5 shrink-0" />
@@ -176,7 +176,7 @@ function UsagiDashboardPage() {
                 type="button"
                 onClick={() => setSelectedProvider("all")}
                 aria-pressed={selectedProvider === "all"}
-                className={`inline-flex shrink-0 items-center min-h-7 rounded-md px-2 text-xs font-medium transition-colors ${
+                className={`inline-flex shrink-0 items-center min-h-6 rounded-md px-1.5 text-[11px] font-medium transition-colors ${
                   selectedProvider === "all"
                     ? "bg-primary text-primary-foreground"
                     : "bg-muted/70 text-muted-foreground hover:bg-muted hover:text-foreground"
@@ -192,7 +192,7 @@ function UsagiDashboardPage() {
                     type="button"
                     onClick={() => setSelectedProvider(prov)}
                     aria-pressed={isSelected}
-                    className={`inline-flex shrink-0 items-center gap-1 min-h-7 rounded-md px-2 text-xs font-medium transition-colors ${
+                    className={`inline-flex shrink-0 items-center gap-1 min-h-6 rounded-md px-1.5 text-[11px] font-medium transition-colors ${
                       isSelected
                         ? "bg-primary text-primary-foreground"
                         : "bg-muted/70 text-muted-foreground hover:bg-muted hover:text-foreground"
@@ -217,7 +217,7 @@ function UsagiDashboardPage() {
                 placeholder="Search accounts"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="h-8 pl-8 pr-2.5 text-xs"
+                className="h-7 pl-8 pr-2.5 text-xs"
               />
             </div>
           </div>
@@ -225,14 +225,14 @@ function UsagiDashboardPage() {
 
         {/* Compact Accounts Grid */}
         {loading && !board ? (
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,16rem),1fr))] gap-3">
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,14rem),1fr))] gap-2">
             {[1, 2, 3, 4, 5, 6, 7, 8].map((i) => (
               <div
                 key={i}
-                className="h-28 rounded-lg border border-border/60 bg-card p-3 animate-pulse"
+                className="h-24 rounded-lg border border-border/60 bg-card p-2.5 animate-pulse"
               >
                 <div className="flex items-center gap-2">
-                  <div className="size-6.5 rounded bg-muted" />
+                  <div className="size-6 rounded bg-muted" />
                   <div className="flex-1 space-y-1">
                     <div className="h-2.5 w-16 rounded bg-muted" />
                     <div className="h-2 w-24 rounded bg-muted/60" />
@@ -266,7 +266,7 @@ function UsagiDashboardPage() {
             ) : null}
           </div>
         ) : (
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,16rem),1fr))] gap-3">
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,14rem),1fr))] gap-2">
             {filteredAccounts.map((item) => (
               <AccountTile
                 key={item.account.id}
@@ -293,19 +293,19 @@ function MiniTile({ item, providers, icons }: {
   const meters = usage?.meters ?? [];
   const failed = usage?.status === "error" || account.authStatus === "reauth_required";
   return (
-    <div className="flex min-w-0 flex-col gap-1 rounded-md border border-border/70 bg-background/40 px-2 py-1.5">
-      <div className="flex min-w-0 items-center gap-1.5">
+    <div className="flex min-w-0 flex-col gap-0.5 rounded-md border border-border/70 bg-background/40 px-1.5 py-1">
+      <div className="flex min-w-0 items-center gap-1">
         <ProviderIcon provider={account.provider} size={12} svg={icons[account.provider]} />
-        <span className="shrink-0 text-xs font-semibold text-foreground">{providerLabel(providers, account.provider)}</span>
-        <span className="min-w-0 truncate text-[11px] text-muted-foreground" title={account.name}>{account.name}</span>
-        {usage?.plan ? <span className="ml-auto shrink-0 text-[9px] uppercase text-muted-foreground">{usage.plan}</span> : null}
+        <span className="shrink-0 text-[11px] font-semibold text-foreground">{providerLabel(providers, account.provider)}</span>
+        <span className="min-w-0 truncate text-[10px] text-muted-foreground" title={account.name}>{account.name}</span>
+        {usage?.plan ? <span className="ml-auto shrink-0 text-[8px] uppercase text-muted-foreground">{usage.plan}</span> : null}
       </div>
       {failed ? (
-        <p className="line-clamp-2 text-[11px] leading-snug text-rose-500" title={usage?.error}>
+        <p className="line-clamp-2 text-[10px] leading-snug text-rose-500" title={usage?.error}>
           {usage?.error || "Sign in again"}
         </p>
       ) : meters.length === 0 ? (
-        <p className="text-[11px] text-muted-foreground">No usage reported</p>
+        <p className="text-[10px] text-muted-foreground">No usage reported</p>
       ) : (
         meters.map((meter) => <MiniMeter key={meter.id} meter={meter} />)
       )}
@@ -328,10 +328,10 @@ function MiniMeter({ meter }: { meter: UsagiMeter }) {
   const colors = used != null ? meterFillColor(used) : null;
   const hasReset = reset != null && reset !== "\u2014";
   return (
-    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_3rem_auto] items-center gap-1.5 text-[11px] leading-tight"
+    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_2.5rem_auto] items-center gap-1 text-[10px] leading-tight"
       title={`${meter.label}${left != null ? `: ${Math.round(left)}% left` : ""}${hasReset ? `, resets in ${reset}` : ""}`}>
       <span className="truncate text-foreground/85">{meter.label}</span>
-      <span className="h-1 overflow-hidden rounded-full bg-muted">
+      <span className="h-0.5 overflow-hidden rounded-full bg-muted">
         {left != null && colors ? <span className={`block h-full rounded-full ${colors.bg}`} style={{ width: `${left}%` }} /> : null}
       </span>
       <span className="whitespace-nowrap text-right font-mono tabular-nums text-muted-foreground">
@@ -351,35 +351,35 @@ function UsagiHomepageSection() {
   if (settingsValues?.showHomepageCard === false) return null;
 
   return (
-    <section aria-label="Usagi" className="@container rounded-xl border border-border bg-card p-3 shadow-2xs sm:p-4">
+    <section aria-label="Usagi" className="@container rounded-lg border border-border bg-card p-2.5 shadow-2xs sm:p-3">
       <header className="flex items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2">
-          <RabbitIcon size={16} className="shrink-0 text-primary" />
-          <h2 className="truncate text-sm font-semibold text-foreground">Usagi</h2>
+        <div className="flex min-w-0 items-center gap-1.5">
+          <RabbitIcon size={14} className="shrink-0 text-primary" />
+          <h2 className="truncate text-xs font-semibold text-foreground">Usagi</h2>
         </div>
-        <div className="flex shrink-0 items-center gap-1.5">
-          <Button variant="ghost" size="icon" className="size-8 [&_svg]:size-3.5" onClick={refetch}
+        <div className="flex shrink-0 items-center gap-1">
+          <Button variant="ghost" size="icon" className="size-7 [&_svg]:size-3" onClick={refetch}
             disabled={refreshing} aria-label="Refresh usage">
-            <Icon name="RotateCcw" className={cn("size-3.5", refreshing && "animate-spin")} />
+            <Icon name="RotateCcw" className={cn("size-3", refreshing && "animate-spin")} />
           </Button>
-          <Button variant="outline" size="sm" className="h-8" onClick={() => navigate.toPluginPanel("usage")}>
+          <Button variant="outline" size="sm" className="h-7 px-2 text-[11px]" onClick={() => navigate.toPluginPanel("usage")}>
             View all
           </Button>
         </div>
       </header>
 
       {loading && !board ? (
-        <div className="mt-2.5 grid grid-flow-col grid-rows-2 auto-cols-[minmax(12.5rem,1fr)] gap-2 overflow-hidden" aria-hidden>
-          {[0, 1, 2, 3, 4, 5].map((i) => <div key={i} className="h-16 animate-pulse rounded-md bg-muted/50" />)}
+        <div className="mt-1.5 grid grid-flow-col grid-rows-1 auto-cols-[minmax(11rem,1fr)] gap-1.5 overflow-hidden" aria-hidden>
+          {[0, 1, 2, 3, 4, 5].map((i) => <div key={i} className="h-10 animate-pulse rounded-md bg-muted/50" />)}
         </div>
       ) : accounts.length === 0 ? (
-        <p className="mt-3 text-sm text-muted-foreground">
+        <p className="mt-2 text-xs text-muted-foreground">
           {error ? "Usage could not be loaded. Check the Usagi plugin settings." : "No accounts reporting yet."}
         </p>
       ) : (
-        // Two rows at most: accounts flow into columns, and the strip scrolls
-        // sideways when the columns do not fit, so nothing is cut.
-        <div className="mt-2.5 grid grid-flow-col grid-rows-2 auto-cols-[minmax(12.5rem,1fr)] gap-2 overflow-x-auto pb-1 [scrollbar-width:thin]">
+        // A single compact row keeps the homepage section short; scroll sideways
+        // to reach accounts that do not fit in the available width.
+        <div className="mt-1.5 grid grid-flow-col grid-rows-1 auto-cols-[minmax(11rem,1fr)] gap-1.5 overflow-x-auto pb-1 [scrollbar-width:thin]">
           {accounts.map((item) => (
             <MiniTile key={item.account.id} item={item} providers={board?.providers} icons={icons} />
           ))}
@@ -403,8 +403,8 @@ function UsagiThreadPanel() {
   );
 
   return (
-    <div className="flex h-full flex-col overflow-y-auto p-3 space-y-2.5">
-      <div className="flex items-center justify-between gap-2 border-b border-border pb-2">
+    <div className="flex h-full flex-col overflow-y-auto p-2 space-y-2">
+      <div className="flex items-center justify-between gap-2 border-b border-border pb-1.5">
         <div className="flex items-center gap-1.5">
           <RabbitIcon size={15} className="text-primary" />
           <span className="text-xs font-semibold text-foreground">AI Quota Status</span>
@@ -414,12 +414,12 @@ function UsagiThreadPanel() {
           size="icon"
           onClick={refetch}
           disabled={refreshing}
-          className="size-8 shrink-0 [&_svg]:size-3.5"
+          className="size-7 shrink-0 [&_svg]:size-3"
           aria-label="Refresh quotas"
         >
           <Icon
             name="RotateCcw"
-            className={cn("size-3.5", refreshing && "animate-spin")}
+            className={cn("size-3", refreshing && "animate-spin")}
           />
         </Button>
       </div>
@@ -434,7 +434,7 @@ function UsagiThreadPanel() {
           placeholder="Filter..."
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
-          className="h-8 pl-8 pr-2 text-xs"
+          className="h-7 pl-8 pr-2 text-xs"
         />
       </div>
 

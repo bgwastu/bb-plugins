@@ -98,17 +98,17 @@ function SecretWatcher() {
 
 // ---------- spoilers ----------
 //
-// Every secret pill is drawn as a Reddit-style spoiler: a solid block. Clicking
-// it fetches the real value from the server and shows it in place; clicking
-// again hides it. The value only ever lives in the page, never in the message.
+// Every secret pill shows a fixed four-bullet mask. Clicking it fetches the
+// real value from the server and shows it in place; clicking again hides it.
+// The value only ever lives in the page, never in the message.
 
 let revealClient: ReturnType<typeof useRpc<typeof rpcContract>> | null = null;
 
 const PILL = `[data-prompt-mention-resource*='"pluginId":"${PLUGIN_ID}"']`;
 const SPOILER_CSS = `
 ${PILL} {
-  background: color-mix(in oklab, currentColor 55%, transparent) !important;
-  border-color: transparent !important;
+  background: color-mix(in oklab, currentColor 8%, transparent) !important;
+  border-color: color-mix(in oklab, currentColor 18%, transparent) !important;
   border-radius: 3px !important;
   padding: 0 6px !important;
   cursor: pointer;
@@ -123,7 +123,7 @@ ${PILL}[data-secret-revealed]::after {
   letter-spacing: 0;
   white-space: pre;
 }
-${PILL} .truncate { color: transparent !important; user-select: none; }
+${PILL} .truncate { color: currentColor !important; user-select: none; }
 ${PILL}[data-secret-revealed] {
   background: color-mix(in oklab, currentColor 10%, transparent) !important;
   cursor: text;

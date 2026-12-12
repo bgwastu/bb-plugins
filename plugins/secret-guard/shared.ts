@@ -14,11 +14,8 @@ export const markerValue = (m: RegExpExecArray) => m[1]!;
 export const envName = (id: string) => `SECRET_${id}`;
 export const ENV_NAME_RE = /\bSECRET_([a-z0-9]{6})\b/g;
 
-/**
- * The pill's stored text: one bullet per character, so the hidden spoiler is
- * exactly as wide as the revealed value (both are drawn in a monospace font).
- */
-export const pillLabel = (value: string) => "•".repeat(Math.min(value.length, 256));
+/** Fixed-width masking avoids exposing the secret's length in the composer. */
+export const pillLabel = (_value: string) => "••••";
 
 /** What the agent is told instead of the value. */
 export function excerpt(value: string): string {

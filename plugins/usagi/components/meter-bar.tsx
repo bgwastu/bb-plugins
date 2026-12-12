@@ -48,10 +48,10 @@ export function MeterBar({ meter, compact = false }: MeterBarProps) {
   const showReset = !compact && reset && reset !== "—";
 
   return (
-    <div className="flex min-w-0 flex-col gap-1">
+    <div className="flex min-w-0 flex-col gap-0.5">
       <div className="flex min-w-0 items-baseline justify-between gap-2 text-xs leading-tight">
-        <span className="truncate text-foreground/90" title={meter.label}>{meter.label}</span>
-        <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">{valueText}</span>
+        <span className={`truncate text-foreground/90 ${compact ? "text-[11px]" : "text-xs"}`} title={meter.label}>{meter.label}</span>
+        <span className={`shrink-0 font-mono tabular-nums text-muted-foreground ${compact ? "text-[10px]" : "text-[11px]"}`}>{valueText}</span>
       </div>
 
       {remainingPct != null && colors ? (
