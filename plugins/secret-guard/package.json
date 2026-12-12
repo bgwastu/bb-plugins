@@ -10,7 +10,7 @@
     "bbPluginSdk": ">=0.6.216"
   },
   "bb": {
-    "name": "Secret Guard [Experimental]",
+    "name": "Secret Guard",
     "description": "Hides secrets typed as ##secret## behind a four-bullet marker; agents use them through secret_exec without seeing the value.",
     "branding": {
       "icon": "Lock"
