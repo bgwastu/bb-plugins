@@ -85,6 +85,10 @@ endpoint `/api/v1/plugins/mcp-hub/http/mcp`. Configure the agent with the
 `x-bb-plugin-token` header; obtain the token with `bb plugin token mcp-hub`.
 The same server and tool switches apply to BB's native tools and this endpoint.
 
+The MCP settings page shows a rough token estimate for enabled tool definitions.
+It covers tool names, descriptions and schemas only; it does not report exact
+provider usage or include prompts, chat history, other MCP sources or results.
+
 ## What a gateway is
 
 Some servers are gateways: a few tools that reach a much larger set of

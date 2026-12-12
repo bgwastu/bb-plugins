@@ -30,6 +30,14 @@ then. Within a server, individual tools have the same kind of switch.
 New tools arrive **on**. The provider cap is 256 tools per session; past it the
 selection is clamped and the page says so.
 
+The page estimates the context size of the tool definitions currently offered
+to agents, with a per-server total and an estimate for each tool in its detail
+view. It serializes each tool's registered name, description and input schema,
+then uses roughly four UTF-8 bytes per token. This is a planning estimate, not
+provider token accounting: tokenizers and request formatting vary, and it does
+not include prompts, conversation history, other MCP sources or tool results.
+The total follows the active server/tool switches and the 256-tool cap.
+
 Turning something **off** blocks calls immediately, including from sessions
 that already received the tool. New sessions receive tools from enabled
 servers after BB has connected and read their catalogs. Cached tools remain

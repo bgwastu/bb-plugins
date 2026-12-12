@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { experimental_Icon as Icon } from "@get-bb/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
 import {
@@ -14,6 +14,7 @@ import type { CallView, ServerView, ToolProblem, ToolView } from "../../contract
 import { currentOrigin, errorText, useConnect } from "./data.js";
 import { useApi } from "./rpc.js";
 import { nextAction, plural, serverState, serverTarget } from "./server-status.js";
+import { estimateToolDefinitionTokens, formatEstimatedTokens } from "./token-estimate.js";
 
 function timeAgo(at: number): string {
   const seconds = Math.max(0, Math.round((Date.now() - at) / 1000));
@@ -29,6 +30,7 @@ export function ServerDetail(props: {
   server: ServerView | null;
   tools: ToolView[];
   problems: ToolProblem[];
+  includedToolNames: ReadonlySet<string>;
   onClose(): void;
   onEdit(): void;
   onChanged(): void;
@@ -46,6 +48,14 @@ export function ServerDetail(props: {
 
   const server = props.server;
   const serverId = server?.id ?? null;
+  const tools = useMemo(
+    () => server ? props.tools.filter((tool) => tool.serverId === server.id) : [],
+    [props.tools, server?.id],
+  );
+  const toolEstimates = useMemo(
+    () => new Map(tools.map((tool) => [tool.name, server ? estimateToolDefinitionTokens(server, tool) : 0])),
+    [server, tools],
+  );
   const connect = useConnect(rpc, props.onChanged);
 
   const loadCalls = useCallback(async () => {
@@ -78,7 +88,6 @@ export function ServerDetail(props: {
     }
   }
 
-  const tools = props.tools.filter((tool) => tool.serverId === server.id);
   const currentCount = tools.filter((tool) => !tool.missing).length;
   const removedCount = tools.length - currentCount;
   const query = search.trim().toLowerCase();
@@ -184,6 +193,16 @@ export function ServerDetail(props: {
             )}
             {visibleTools.map((tool) => {
               const problem = props.problems.find((entry) => entry.name === tool.name)?.reason ?? tool.problem;
+              const estimate = toolEstimates.get(tool.name) ?? 0;
+              const estimateStatus = problem || tool.missing
+                ? "not offered"
+                : !tool.enabled
+                  ? "if enabled"
+                  : !server.enabled || server.state !== "ready"
+                    ? "if connected"
+                    : !props.includedToolNames.has(tool.name)
+                      ? "outside the 256-tool limit"
+                      : null;
               return (
                 <div key={tool.name} className="rounded-md border">
                   <div className="flex items-center gap-2 px-2.5 py-1.5">
@@ -223,6 +242,11 @@ export function ServerDetail(props: {
                     <div className="space-y-1 border-t px-2.5 py-2">
                       <p className="whitespace-pre-wrap text-[11px] text-muted-foreground">
                         {tool.description || "No description."}
+                      </p>
+                      <p className="text-[11px] text-muted-foreground"
+                        title="Approximate UTF-8 size estimate; provider tokenizers and tool formatting vary.">
+                        ~{formatEstimatedTokens(estimate)} estimated tokens for this tool definition
+                        {estimateStatus ? ` · ${estimateStatus}` : ""}
                       </p>
                       {problem ? (
                         <p className="text-[11px] text-amber-600">Not offered to agents: {problem}</p>

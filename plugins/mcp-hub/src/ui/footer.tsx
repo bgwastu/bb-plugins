@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { experimental_Icon as Icon, useBbNavigate, useComposer } from "@get-bb/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
-import { COARSE_POINTER_PROMPT_ACTION_BUTTON_CLASS } from "@/components/ui/coarse-pointer-sizing";
 import { Switch } from "@/components/ui/switch";
 import { errorText, useConnect, useSnapshot } from "./data.js";
 import { useApi } from "./rpc.js";
@@ -19,7 +18,7 @@ export function McpComposerAction() {
       type="button"
       variant="outline"
       size="sm"
-      className={`shrink-0 gap-1.5 ${COARSE_POINTER_PROMPT_ACTION_BUTTON_CLASS}`}
+      className="h-8 shrink-0 gap-1.5 px-2"
       aria-label={connected === undefined ? "MCP servers" : `MCP servers, ${connected} connected`}
       aria-haspopup="dialog"
       onClick={() => composer.experimental_openPopup(MCP_POPUP_ID)}
@@ -39,7 +38,7 @@ export function McpComposerPopup() {
   const [message, setMessage] = useState("");
   const [failure, setFailure] = useState("");
   const servers = snapshot?.servers ?? [];
-  const threadId = composer.scope.kind === "new-thread" ? null : composer.scope.threadId;
+  const threadId = composer.scope.kind === "thread" ? composer.scope.threadId : null;
   const connect = useConnect(rpc, () => void refresh());
 
   function manage(subPath?: string): void {

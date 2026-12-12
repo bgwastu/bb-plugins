@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { experimental_Icon as Icon, useBbNavigate } from "@get-bb/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -8,6 +8,7 @@ import { currentOrigin, errorText, useConnect, useSnapshot } from "./data.js";
 import { useApi } from "./rpc.js";
 import { ServerDetail } from "./server-detail.js";
 import { ServerFormDialog } from "./server-form.js";
+import { estimateToolContext, formatEstimatedTokens } from "./token-estimate.js";
 import { ToolTestDialog } from "./tool-test.js";
 import { nextAction, plural, serverState, serverTarget, toolCountLabel } from "./server-status.js";
 
@@ -111,6 +112,7 @@ export function McpPanel({ subPath }: { subPath: string }) {
   const servers = snapshot?.servers ?? [];
   const tools: ToolView[] = snapshot?.tools ?? [];
   const problems: ToolProblem[] = snapshot?.problems ?? [];
+  const tokenEstimate = useMemo(() => estimateToolContext(servers, tools, problems), [servers, tools, problems]);
   const connected = servers.filter((server) => server.enabled && server.state === "ready").length;
   const hubEndpoint = `${currentOrigin() ?? "https://<bb-host>"}${MCP_HTTP_API_PATH}`;
   const term = query.trim().toLowerCase();
@@ -166,9 +168,14 @@ export function McpPanel({ subPath }: { subPath: string }) {
               {snapshot
                 ? servers.length === 0
                   ? "Give agents tools from other apps and services."
-                  : `${connected} of ${plural(servers.length, "server")} connected · ${plural(snapshot.offered, "tool")} available to agents`
+                  : `${connected} of ${plural(servers.length, "server")} connected · ${plural(snapshot.offered, "tool")} available · ~${formatEstimatedTokens(tokenEstimate.totalTokens)} tool tokens${snapshot.truncated ? ` (${tokenEstimate.included} included)` : ""}`
                 : "Loading…"}
             </p>
+            {snapshot && tokenEstimate.offered > 0 && (
+              <p className="text-[11px] text-muted-foreground">
+                Estimate covers tool names, descriptions and schemas; actual usage varies by model.
+              </p>
+            )}
           </div>
           <div className="flex gap-2">
             {servers.length > 0 && (
@@ -308,6 +315,7 @@ export function McpPanel({ subPath }: { subPath: string }) {
           <ul aria-label="MCP servers" className="divide-y overflow-hidden rounded-lg border bg-card">
             {visible.map((server) => (
               <ServerRow key={server.id} server={server}
+                estimatedTokens={tokenEstimate.byServer.get(server.id) ?? 0}
                 busy={toggling.includes(server.id) || connect.pending === server.id}
                 connecting={connect.pending === server.id}
                 onOpen={() => setOpenId(server.id)}
@@ -323,6 +331,7 @@ export function McpPanel({ subPath }: { subPath: string }) {
         server={openServer}
         tools={tools}
         problems={problems}
+        includedToolNames={tokenEstimate.includedNames}
         onClose={() => {
           setOpenId(null);
           if (serverRoute) goToPanel();
@@ -373,6 +382,7 @@ export function McpPanel({ subPath }: { subPath: string }) {
 
 function ServerRow(props: {
   server: ServerView;
+  estimatedTokens: number;
   busy: boolean;
   connecting: boolean;
   onOpen(): void;
@@ -399,6 +409,9 @@ function ServerRow(props: {
             <span className={`size-1.5 shrink-0 rounded-full ${state.dot}`} aria-hidden />
             <span className={`shrink-0 ${state.tone === "warn" ? state.text : ""}`}>{props.connecting ? "Connecting…" : state.label}</span>
             {count && server.enabled && <span className="shrink-0">· {count}</span>}
+            {props.estimatedTokens > 0 && (
+              <span className="shrink-0">· ~{formatEstimatedTokens(props.estimatedTokens)} tokens</span>
+            )}
             <span className="hidden truncate @min-[480px]:inline">· {serverTarget(server)}</span>
           </span>
         </span>
