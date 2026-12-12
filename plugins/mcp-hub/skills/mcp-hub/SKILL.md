@@ -20,6 +20,17 @@ provider, not to this plugin.
 A name is assigned once and never changes, so a tool named in an earlier turn
 still means the same thing later.
 
+## When a provider exposes the same service
+
+If a provider-native MCP tool and a Hub tool can do the same thing, prefer the
+Hub tool when its capabilities fit the request. It follows the switches and
+call history shown in BB. Do not call both for one action, especially for a
+write. Use the provider-native tool when it has a needed capability the Hub
+tool does not.
+
+This is a tool-selection preference only. Provider-native MCP servers may
+still load and consume context; MCP Hub does not disable their configuration.
+
 ## A tool you cannot find
 
 Servers are switched on or off for everyone, and each tool has its own switch.
