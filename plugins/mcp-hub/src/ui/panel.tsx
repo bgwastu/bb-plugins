@@ -171,11 +171,6 @@ export function McpPanel({ subPath }: { subPath: string }) {
                   : `${connected} of ${plural(servers.length, "server")} connected · ${plural(snapshot.offered, "tool")} available · ~${formatEstimatedTokens(tokenEstimate.totalTokens)} tool tokens${snapshot.truncated ? ` (${tokenEstimate.included} included)` : ""}`
                 : "Loading…"}
             </p>
-            {snapshot && tokenEstimate.offered > 0 && (
-              <p className="text-[11px] text-muted-foreground">
-                Estimate covers tool names, descriptions and schemas; actual usage varies by model.
-              </p>
-            )}
           </div>
           <div className="flex gap-2">
             {servers.length > 0 && (
