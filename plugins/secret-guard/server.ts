@@ -3,10 +3,8 @@
 // - The composer swaps `##value##`, or anything gitleaks recognizes, for a
 //   🔒 pill (app.tsx). The value is stored encrypted here; the message keeps
 //   only the pill.
-// - At send time the pill becomes agent-only text: an excerpt plus the env
-//   var name SECRET_<id>. The agent never receives the value.
-// - `secret_exec` runs a command on the thread's machine with the referenced
-//   secrets in its environment and scrubs them from the output.
+// - At send time the pill becomes agent-only text explaining that the secret
+//   is unavailable to the agent.
 // - Secrets belong to one thread. They are wiped when the thread is deleted.
 // - A message that still contains a raw `##...##` or a detected secret is
 //   rejected before it reaches the thread.
@@ -17,8 +15,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { defineRpcContract, type BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
-import { hostContract } from "./contract.js";
-import { ENV_NAME_RE, PLUGIN_ID, PROVIDER_ID, RAW_SECRET_RE, envName, excerpt, pillLabel } from "./shared.js";
+import { PLUGIN_ID, PROVIDER_ID, RAW_SECRET_RE, pillLabel } from "./shared.js";
 
 const KV_PREFIX = "secret:";
 const PENDING_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -45,7 +42,6 @@ export const rpcContract = defineRpcContract({
 interface StoredSecret {
   id: string;
   threadId: string | null;
-  excerpt: string;
   length: number;
   iv: string;
   tag: string;
@@ -98,21 +94,6 @@ function runGitleaks(bin: string, text: string): Promise<Finding[]> {
     });
     child.stdin.end(text);
   });
-}
-
-// ---------- scrubbing ----------
-
-export function scrub(text: string, values: ReadonlyMap<string, string>): string {
-  let out = text;
-  for (const [id, value] of values) {
-    if (value.length < 4) continue;
-    const b64 = Buffer.from(value).toString("base64");
-    const forms = new Set([value, b64, b64.replace(/=+$/, ""), encodeURIComponent(value)]);
-    for (const form of forms) {
-      if (form.length >= 4) out = out.split(form).join(`[hidden ${envName(id)}]`);
-    }
-  }
-  return out;
 }
 
 export default async function plugin(bb: BbPluginApi) {
@@ -172,11 +153,6 @@ export default async function plugin(bb: BbPluginApi) {
     itemId.startsWith(`${PROVIDER_ID}:`) ? itemId.slice(PROVIDER_ID.length + 1) : itemId;
   const scan = async (text: string) => (gitleaks ? runGitleaks(gitleaks, text) : []);
 
-  // Threads that hold a secret. Only they get secret_exec (configure below is
-  // synchronous, so this is kept in memory).
-  const threadsWithSecrets = new Set<string>();
-  for (const s of await all()) if (s.threadId) threadsWithSecrets.add(s.threadId);
-
   // Pills made in a new-thread composer and never sent expire after a week.
   for (const s of await all()) {
     if (s.threadId === null && Date.now() - s.createdAt > PENDING_TTL_MS) await kv.delete(KV_PREFIX + s.id);
@@ -185,21 +161,7 @@ export default async function plugin(bb: BbPluginApi) {
   bb.rpc.register(rpcContract, {
     secret_put: async ({ value, threadId }) => {
       const id = await newId();
-      const shown = excerpt(value);
-      await save({ id, threadId, excerpt: shown, length: value.length, createdAt: Date.now(), ...encrypt(id, value) });
-      if (threadId && !threadsWithSecrets.has(threadId)) {
-        threadsWithSecrets.add(threadId);
-        // A running agent session keeps the tools it started with. Release an
-        // idle thread's runtime so the next message starts a session that has
-        // secret_exec. The pill is inserted only after this returns, so the
-        // message cannot be sent mid-stop. A busy thread is left alone.
-        try {
-          const thread = await bb.sdk.threads.get({ threadId });
-          if (thread.status === "idle") await bb.sdk.threads.stop({ threadId });
-        } catch (error) {
-          bb.log.warn(`could not refresh thread ${threadId}: ${String(error)}`);
-        }
-      }
+      await save({ id, threadId, length: value.length, createdAt: Date.now(), ...encrypt(id, value) });
       return { id, label: pillLabel(value) };
     },
     secret_scan: async ({ text }) => ({ available: Boolean(gitleaks), findings: await scan(text) }),
@@ -218,12 +180,10 @@ export default async function plugin(bb: BbPluginApi) {
       const id = stripProvider(itemId);
       const s = await load(id);
       if (!s) throw new Error("A hidden secret in this message no longer exists. Delete its 🔒 pill and paste the secret again.");
-      const name = envName(id);
       return {
         context:
-          `[Hidden secret ${name}: ${s.excerpt}, ${s.length} characters.] The user shared a secret that is ` +
-          `hidden from you. Never ask for it or try to reveal it. To use it, call the secret_exec tool and ` +
-          `reference "$${name}" in the command, for example: curl -H "Authorization: Bearer $${name}" ...`,
+          `[Hidden secret. The value is stored securely and unavailable to the assistant. ` +
+          `For project credentials, use BB's secure secret request form to write them to an env file.]`,
       };
     },
   });
@@ -255,7 +215,6 @@ export default async function plugin(bb: BbPluginApi) {
       if (!s) continue; // resolve() reports a missing secret
       if (s.threadId === null) {
         await save({ ...s, threadId: ctx.thread.id });
-        threadsWithSecrets.add(ctx.thread.id);
       }
       else if (s.threadId !== ctx.thread.id) {
         return { action: "reject", message: "Secret Guard: a 🔒 secret in this message belongs to another thread. Paste it again here." };
@@ -266,63 +225,7 @@ export default async function plugin(bb: BbPluginApi) {
 
   bb.events.on("thread.deleted", async ({ thread }) => {
     for (const s of await all()) if (s.threadId === thread.id) await kv.delete(KV_PREFIX + s.id);
-    threadsWithSecrets.delete(thread.id);
   });
-
-  const host = bb.hosts.experimental_client({ contract: hostContract });
-  const fail = (text: string) => ({ content: [{ type: "text" as const, text }], isError: true });
-
-  bb.agents.registerTool({
-    name: "secret_exec",
-    description:
-      "Run a shell command in this thread's workspace with hidden secrets available as environment " +
-      "variables (SECRET_xxxxxx, named in the user's message). Secret values are removed from the output.",
-    instructions:
-      "When a user message contains a hidden secret (SECRET_xxxxxx), never ask for its value or try to " +
-      "reveal it. Use it only through secret_exec, referencing it as \"$SECRET_xxxxxx\" in double quotes.",
-    presentation: { label: { pending: "Running with hidden secrets", completed: "Ran with hidden secrets" } },
-    parameters: z.object({
-      command: z.string().min(1).max(20_000),
-      timeoutSeconds: z.number().int().min(1).max(600).default(120),
-    }),
-    async execute({ command, timeoutSeconds }, { threadId, signal }) {
-      const ids = [...new Set([...command.matchAll(ENV_NAME_RE)].map((m) => m[1]!))];
-      if (ids.length === 0) return fail("The command does not reference any SECRET_xxxxxx variable.");
-      const values = new Map<string, string>();
-      for (const id of ids) {
-        const s = await load(id);
-        if (!s || s.threadId !== threadId) return fail(`${envName(id)} is not a secret in this thread.`);
-        values.set(id, decrypt(s));
-      }
-      const thread = await bb.sdk.threads.get({ threadId });
-      if (!thread.environmentId) return fail("This thread has no workspace yet.");
-      const environment = await bb.sdk.environments.get({ environmentId: thread.environmentId });
-      if (!environment.path) return fail("This thread's workspace has no folder.");
-      const result = await host.call(
-        "exec",
-        {
-          cwd: environment.path,
-          command,
-          env: Object.fromEntries([...values].map(([id, v]) => [envName(id), v])),
-          timeoutMs: timeoutSeconds * 1000,
-        },
-        { hostId: environment.hostId, signal },
-      );
-      const body = [
-        `exit: ${result.exitCode ?? result.signal}${result.timedOut ? " (timed out)" : ""}`,
-        result.stdout && `stdout:\n${result.stdout}`,
-        result.stderr && `stderr:\n${result.stderr}`,
-        result.truncated ? "(output truncated)" : "",
-      ].filter(Boolean).join("\n");
-      return { content: [{ type: "text", text: scrub(body, values) }], isError: result.exitCode !== 0 };
-    },
-  });
-
-  // Offer secret_exec (and its instructions) only where a secret exists.
-  bb.agents.configure((context) => ({
-    tools: threadsWithSecrets.has(context.thread.id) ? ["secret_exec"] : [],
-    skills: [],
-  }));
 
   bb.log.info(`secret-guard loaded (gitleaks: ${gitleaks ?? "off"})`);
 }

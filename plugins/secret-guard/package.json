@@ -1,6 +1,6 @@
 {
   "name": "bb-plugin-secret-guard",
-  "version": "0.7.1",
+  "version": "0.8.0",
   "type": "module",
   "keywords": [
     "bb-plugin"
@@ -11,13 +11,12 @@
   },
   "bb": {
     "name": "Secret Guard",
-    "description": "Hides secrets typed as ##secret## behind a four-bullet marker; agents use them through secret_exec without seeing the value.",
+    "description": "Hides inline secrets behind four bullets and keeps secret values unavailable to agents.",
     "branding": {
       "icon": "Lock"
     },
     "server": "./server.ts",
     "app": "./app.tsx",
-    "host": "./host.ts",
     "skills": []
   },
   "bbMarketplace": {},
