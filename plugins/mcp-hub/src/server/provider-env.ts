@@ -7,9 +7,9 @@
 // cost is not theoretical: twelve claude.ai connectors have been measured at
 // roughly 188k prompt tokens a session.
 //
-// This used to be unconditional. It is a setting now, off by default, because
-// the plugin does not own the user's provider configuration: someone may want
-// both, and the panel cannot make that cheaper either way.
+// The default is to use MCP Hub's tool set in Claude Code without also loading
+// the account's claude.ai connectors. Other provider-native MCP configuration
+// is outside this environment-only integration's control.
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 
 export const DISABLE_CONNECTORS_SETTING = "disableClaudeConnectors";
@@ -20,11 +20,10 @@ export function registerProviderEnv(bb: BbPluginApi): void {
       type: "boolean",
       label: "Disable claude.ai connectors",
       description:
-        "Claude Code loads the connectors attached to your claude.ai account on its own, outside this plugin's tools. "
-        + "Turn this on to stop that and make the MCP page the only source of MCP tools in Claude Code threads. "
-        + "It does not touch servers you wrote into ~/.claude.json yourself, and Codex has no equivalent: set "
-        + "[features] apps = false in ~/.codex/config.toml instead.",
-      default: false,
+        "On by default for Claude Code threads started by BB. This stops connectors attached to your claude.ai account "
+        + "while MCP Hub tools remain available. It does not disable MCP servers configured in ~/.claude.json or "
+        + "project .mcp.json files. Codex, Pi, and Antigravity MCP settings are managed separately.",
+      default: true,
     },
   });
 
@@ -43,8 +42,8 @@ export function registerProviderEnv(bb: BbPluginApi): void {
     return [
       {
         name: "ENABLE_CLAUDEAI_MCP_SERVERS",
-        value: "0",
-        reason: "MCP tools come from the MCP Hub plugin, so claude.ai connectors are off",
+        value: "false",
+        reason: "MCP Hub supplies tools in BB, so claude.ai connectors are off",
       },
     ];
   });
@@ -54,8 +53,8 @@ export function registerProviderEnv(bb: BbPluginApi): void {
   bb.providers.experimental_contributeEnvHealth("claude-code", async () =>
     (await suppressing())
       ? {
-          label: "MCP via plugin",
-          statusMessage: "claude.ai connectors are not loaded; MCP tools come from the MCP Hub plugin.",
+          label: "MCP Hub active",
+          statusMessage: "claude.ai connectors are disabled; MCP Hub tools remain available in BB.",
         }
       : null,
   );
