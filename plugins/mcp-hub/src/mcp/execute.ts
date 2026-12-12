@@ -1,17 +1,15 @@
-// One tool call: validate, connect, send, translate, record.
-//
-// Every failure mode gets its own answer instead of one generic error. A bad
-// argument names the field; a JSON-RPC error quotes the server's code and
-// message; a dead grant says to reconnect; a dead pipe is retried once for a
-// read-only tool and never for a write, because a write that may have landed
-// must not land twice.
+// One tool call: validate, connect, send, translate, record. Calls are never
+// replayed automatically because a transport failure cannot prove that the
+// upstream operation did not run.
 import { UnauthorizedError } from "@modelcontextprotocol/sdk/client/auth.js";
 import { StreamableHTTPError } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { ErrorCode, McpError, type CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { ServerRecord, ToolRecord } from "../storage/store.js";
 import { translateResult, type TranslatedResult } from "./content.js";
 import { describeConnectionError, isProtocolError, type ConnectionManager, type McpConnection } from "./connection.js";
 import { checkArguments } from "./validate.js";
+
+const TOOL_CALL_TIMEOUT_MS = 120_000;
 
 export interface ExecuteOutcome {
   result: TranslatedResult;
@@ -71,44 +69,54 @@ export async function executeTool(
     return failed(`${checked.message}. The tool was not called.`, now() - started);
   }
 
-  for (let attempt = 0; ; attempt += 1) {
-    // A read can be retried after the server was switched off or edited.
-    const current = deps.getServer();
-    if (!current?.enabled) {
-      return failed(`The MCP server "${server.name}" is no longer enabled.`, now() - started);
-    }
-    let connection: McpConnection | undefined;
-    try {
-      connection = await deps.connections.ensure(current);
-      const raw = await connection.client.callTool({
+  const current = deps.getServer();
+  if (!current?.enabled) {
+    return failed(`The MCP server "${server.name}" is no longer enabled.`, now() - started);
+  }
+
+  let connection: McpConnection | undefined;
+  try {
+    connection = await deps.connections.ensure(current);
+    const raw = await connection.client.callTool(
+      {
         name: tool.upstreamName,
         arguments: checked.arguments,
-      });
-      return {
-        result: translateResult(raw as CallToolResult),
-        durationMs: now() - started,
-        failure: null,
-      };
-    } catch (error) {
-      const detail = describeConnectionError(error);
-      if (isProtocolError(error)) {
-        return failed(`The server refused the call: ${detail} (code ${error.code}).`, now() - started);
-      }
-      if (isUnauthorized(error)) {
-        if (connection) await deps.connections.markNeedsAuth(connection, detail);
-        return failed(
-          `"${server.name}" needs you to sign in again. Open the MCP settings and press Connect.`,
-          now() - started,
-        );
-      }
-
-      // Retire only the client that failed. Another call may have reconnected.
-      if (connection) await deps.connections.markFailed(connection, detail);
-      if (tool.readOnly && attempt === 0) continue;
-      const uncertain = connection && !tool.readOnly
-        ? " The call may have reached the server and was not retried."
-        : "";
-      return failed(`The connection to "${server.name}" failed: ${detail}.${uncertain}`, now() - started);
+      },
+      undefined,
+      { timeout: TOOL_CALL_TIMEOUT_MS, maxTotalTimeout: TOOL_CALL_TIMEOUT_MS },
+    );
+    return {
+      result: translateResult(raw as CallToolResult),
+      durationMs: now() - started,
+      failure: null,
+    };
+  } catch (error) {
+    const detail = describeConnectionError(error);
+    if (isProtocolError(error)) {
+      return failed(`The server refused the call: ${detail} (code ${error.code}).`, now() - started);
     }
+    if (isUnauthorized(error)) {
+      if (connection) await deps.connections.markNeedsAuth(connection, detail);
+      return failed(
+        `"${server.name}" needs you to sign in again. Open the MCP settings and press Connect.`,
+        now() - started,
+      );
+    }
+
+    // A timeout does not prove the transport is dead; keep it available for
+    // other calls. The remote operation may still have completed, so never
+    // replay it automatically, even when the server claims it is read-only.
+    const timedOut = error instanceof McpError && error.code === ErrorCode.RequestTimeout;
+    if (timedOut) {
+      return failed(
+        `The call to "${server.name}" timed out after ${TOOL_CALL_TIMEOUT_MS / 1000} seconds. It may have completed and was not retried.`,
+        now() - started,
+      );
+    }
+
+    // Retire only the client that failed. Another call may have reconnected.
+    if (connection) await deps.connections.markFailed(connection, detail);
+    const uncertain = connection ? " The call may have reached the server and was not retried." : "";
+    return failed(`The connection to "${server.name}" failed: ${detail}.${uncertain}`, now() - started);
   }
 }

@@ -3,7 +3,7 @@ import { experimental_Icon as Icon, useBbNavigate } from "@get-bb/plugin-sdk/app
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
-import type { ServerView, ToolProblem, ToolView } from "../../contract.js";
+import { MCP_HTTP_API_PATH, type ServerView, type ToolProblem, type ToolView } from "../../contract.js";
 import { currentOrigin, errorText, useConnect, useSnapshot } from "./data.js";
 import { useApi } from "./rpc.js";
 import { ServerDetail } from "./server-detail.js";
@@ -112,6 +112,7 @@ export function McpPanel({ subPath }: { subPath: string }) {
   const tools: ToolView[] = snapshot?.tools ?? [];
   const problems: ToolProblem[] = snapshot?.problems ?? [];
   const connected = servers.filter((server) => server.enabled && server.state === "ready").length;
+  const hubEndpoint = `${currentOrigin() ?? "https://<bb-host>"}${MCP_HTTP_API_PATH}`;
   const term = query.trim().toLowerCase();
   const visible = servers.filter((server) =>
     !term || [server.name, serverTarget(server)].some((value) => value.toLowerCase().includes(term)));
@@ -183,6 +184,29 @@ export function McpPanel({ subPath }: { subPath: string }) {
             </Button>
           </div>
         </header>
+
+        <details className="rounded-lg border bg-card">
+          <summary className="cursor-pointer list-none px-4 py-3 [&::-webkit-details-marker]:hidden">
+            <span className="text-sm font-medium">Use BB MCP Hub in other agents</span>
+            <span className="mt-1 block text-sm text-muted-foreground">
+              Point each provider at this one endpoint to use the same BB servers and switches.
+            </span>
+          </summary>
+          <div className="space-y-3 border-t px-4 py-3 text-sm">
+            <div>
+              <p className="mb-1 text-xs font-medium text-muted-foreground">Streamable HTTP endpoint</p>
+              <code className="block overflow-x-auto rounded-md bg-muted px-3 py-2 text-xs">{hubEndpoint}</code>
+            </div>
+            <p>
+              Add a remote MCP server with the header <code>x-bb-plugin-token</code>. Get its value with{" "}
+              <code>bb plugin token mcp-hub</code>. Calls use the Hub’s server and tool switches.
+            </p>
+            <p className="text-muted-foreground">
+              Use HTTPS except for a loopback BB address. This endpoint does not rewrite provider configuration or
+              disable other native MCP servers automatically.
+            </p>
+          </div>
+        </details>
 
         <details className="rounded-lg border bg-card">
           <summary className="cursor-pointer list-none px-4 py-3 [&::-webkit-details-marker]:hidden">

@@ -492,6 +492,7 @@ export function createHub(bb: BbPluginApi, deps: HubDeps): Hub {
         .find((candidate) => candidate.name === request.tool || candidate.upstreamName === request.tool);
       if (!tool) throw new Error(`"${request.tool}" is not a tool on "${server.name}".`);
       if (tool.missing) throw new Error(`"${request.tool}" is no longer available on "${server.name}".`);
+      if (!tool.enabled) throw new Error(`"${request.tool}" is turned off in the MCP settings.`);
       const schemaProblem = checkToolSchema(tool.inputSchema);
       if (schemaProblem) throw new Error(`"${request.tool}" is unavailable: ${schemaProblem}.`);
       const previousStatus = connections.status(server.id).state;

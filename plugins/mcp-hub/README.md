@@ -2,6 +2,8 @@
 
 Connect MCP servers to BB - local stdio processes and remote endpoints, on
 OAuth, a bearer token or custom headers - and use their tools in every thread.
+The same catalog is available to other agents through one token-authenticated
+Streamable HTTP endpoint.
 
 Every MCP tool is registered as an ordinary BB agent tool under the name
 `<server>_<tool>`. There is no `mcp_call` front door: the model sees
@@ -37,6 +39,25 @@ after any active turn finishes, so the next message uses the updated tools.
 Releasing a session also stops work that the agent left running in it, such
 as background shells or subagents.
 
+## One endpoint for other agents
+
+MCP Hub serves its enabled tools at
+`/api/v1/plugins/mcp-hub/http/mcp`. Configure an agent's remote MCP transport
+to use that URL with the `x-bb-plugin-token` header. Run
+`bb plugin token mcp-hub` to print the token. The endpoint requires HTTPS,
+except for loopback addresses, and checks same-origin requests when an Origin
+header is present.
+
+The endpoint reads the same server/tool switches as BB's native tool surface,
+uses the same schema validation and execution path, and records calls in the
+same history. It publishes tools in pages of 100. It is stateless and does not
+send server-initiated notifications; clients read the latest tool list when
+they reconnect or refresh it.
+
+Provider-native MCP configuration is still provider-owned. Add this endpoint
+to a provider and disable its duplicate native servers using that provider's
+settings. MCP Hub never edits provider config files.
+
 ## Errors are answers, not dead connections
 
 A JSON-RPC error is the server doing its job. A `-32602 Invalid params` reply
@@ -47,8 +68,10 @@ were still calling. Now:
   bad argument names the field and the tool is not called at all.
 - **Protocol errors travel back as tool errors**, with the server's code and
   message, and the connection stays open.
-- **A transport failure drops the client and retries once - reads only.** A
-  write that may have landed is reported, never replayed.
+- **Tool calls have a two-minute deadline and are never replayed.** The
+  `readOnlyHint` annotation comes from the remote server, so it cannot make an
+  automatic retry safe. A timed-out call may have completed; the connection is
+  kept open, and the result says not to assume it failed.
 - **A 401 is recorded against the server** and shown on the row, in
   `bb mcp-hub list`, and through `bb plugin list` (`needs-configuration`),
   instead of only in a log line.
@@ -102,27 +125,26 @@ The code is then exchanged over the panel's authenticated `oauth_resolve` /
 
 ## Provider MCP sources
 
-MCP Hub registers connected servers as ordinary BB agent tools. It does not
-proxy them through a standalone MCP endpoint. The separate `bb mcp` endpoint
-lets external clients control BB; it does not publish the servers connected
-here.
+MCP Hub registers connected servers as ordinary BB agent tools and also
+publishes them through the plugin endpoint above. The separate `bb mcp`
+endpoint lets external clients control BB; it does not publish the servers
+connected here.
 
 BB currently exposes Claude Code, Codex, Pi, and Antigravity CLI as providers.
 Each provider can also load MCP tools from its own account or configuration:
 
-| Provider | Provider-native MCP source | What MCP Hub controls |
+| Provider | Provider-native MCP source | How to use the BB endpoint |
 | --- | --- | --- |
-| Claude Code | Connectors attached to the signed-in claude.ai account, plus user and project MCP config | Account connectors are disabled by default for Claude Code threads started by BB with `ENABLE_CLAUDEAI_MCP_SERVERS=false`. This does not disable servers in `~/.claude.json` or project `.mcp.json`. Claude Code's `--strict-mcp-config` can restrict loaded servers, but this plugin's provider hook can currently contribute environment variables only. See [Claude Code environment variables](https://code.claude.com/docs/en/env-vars) and [MCP configuration](https://code.claude.com/docs/en/mcp). |
-| Codex | ChatGPT app/connector integrations and MCP servers in `config.toml` | Not controlled by this plugin. Codex supports turning off app integrations with `features.apps = false` in `config.toml` or `codex --disable apps`; its local `mcp_servers` configuration is a separate source. See [Codex configuration](https://developers.openai.com/codex/config-reference) and [MCP servers](https://developers.openai.com/codex/mcp). |
-| Pi | User `~/.pi/agent/mcp.json`, project `.pi/mcp.json`, and extension-registered servers | Not controlled by this plugin. Pi's `--no-mcp` flag disables its built-in MCP support for one run. See [Pi MCP servers](https://docs.pi.dev/latest/mcp). |
-| Antigravity CLI | Global `~/.gemini/config/mcp_config.json`, workspace `.agents/mcp_config.json`, and plugin MCP servers | Not controlled by this plugin. Antigravity documents per-server disable commands; its CLI docs do not document a bulk disable switch. See [Antigravity MCP configuration](https://antigravity.google/docs/mcp/). |
+| Claude Code | Connectors attached to the signed-in claude.ai account, plus user and project MCP config | Add the endpoint as an HTTP server. BB disables claude.ai account connectors by default for Claude Code threads started by BB with `ENABLE_CLAUDEAI_MCP_SERVERS=false`; user and project servers can still load. Claude Code's `--strict-mcp-config` can restrict loaded servers, but this plugin cannot pass provider launch flags. See [Claude Code environment variables](https://code.claude.com/docs/en/env-vars) and [MCP configuration](https://code.claude.com/docs/en/mcp). |
+| Codex | ChatGPT app/connector integrations and MCP servers in `config.toml` | Add the endpoint as a remote HTTP server. Codex app integrations and configured `mcp_servers` remain separate provider settings. See [Codex configuration](https://developers.openai.com/codex/config-reference) and [MCP servers](https://developers.openai.com/codex/mcp). |
+| Pi | User `~/.pi/agent/mcp.json`, project `.pi/mcp.json`, and extension-registered servers | Add the endpoint as an HTTP server. Pi's `--no-mcp` flag can disable native servers for one run, but this plugin cannot pass provider launch flags. See [Pi MCP servers](https://docs.pi.dev/latest/mcp). |
+| Antigravity CLI | Global `~/.gemini/config/mcp_config.json`, workspace `.agents/mcp_config.json`, and plugin MCP servers | Add the endpoint as an HTTP server. Provider-native servers remain configured separately. See [Antigravity MCP configuration](https://antigravity.google/docs/mcp/). |
 
-This is a deliberate boundary: provider-native configuration remains intact,
-so local MCP servers and plugins are not silently removed from other sessions.
-To make BB's MCP Hub the only MCP source across every provider, BB needs a
-provider launch policy that can pass per-provider flags or isolated MCP
-configuration. MCP Hub currently contributes environment variables only; it
-cannot pass launch flags or replace provider config files.
+The endpoint lets each provider use the Hub as its single configured source.
+It does not silently remove servers from provider settings. Automatically
+enforcing an exclusive MCP source inside BB-managed provider launches needs BB
+core support for per-provider arguments or isolated MCP configuration; that
+code is not part of this plugin repository.
 
 ## Upgrading from 0.1
 
@@ -141,7 +163,8 @@ resurrect the old list. The old tables are left in place as a fallback.
 - `src/mcp/` - `stdio.ts`, `http.ts`, `connection.ts`, `execute.ts`,
   `validate.ts`, `content.ts`, `oauth.ts`, `naming.ts`.
 - `src/server/` - `hub.ts` (the domain layer), `selection.ts`, `tools.ts`,
-  `rpc.ts`, `cli.ts`, `services.ts`, `provider-env.ts`, `log.ts`.
+  `endpoint.ts` (authenticated MCP gateway), `rpc.ts`, `cli.ts`, `services.ts`,
+  `provider-env.ts`, `log.ts`.
 - `src/ui/` - `panel.tsx`, `server-form.tsx`, `server-detail.tsx`,
   `tool-test.tsx`, `footer.tsx`, `data.ts`, `rpc.ts`.
 - `contract.ts` - the RPC contract both sides compile against.

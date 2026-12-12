@@ -83,7 +83,7 @@ export interface ConnectionDeps {
   now?: () => number;
 }
 
-const CLIENT_INFO = { name: "bb-mcp-hub", version: "0.2.1" };
+const CLIENT_INFO = { name: "bb-mcp-hub", version: "0.4.0" };
 const CONNECT_TIMEOUT_MS = 15_000;
 const DISCOVERY_TIMEOUT_MS = 25_000;
 const MAX_TOOL_PAGES = 128;

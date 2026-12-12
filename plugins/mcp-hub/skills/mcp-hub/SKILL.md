@@ -70,12 +70,20 @@ answers:
 - **"needs you to sign in again"** - the connection is fine and the credential
   is not. Tell the user to open the MCP settings and press Connect on that
   server. Nothing you can do from a tool call fixes it.
-- **"The connection to ... failed"** - the transport died. A read-only call is
-  retried once automatically. A write is not retried: it may have run, so say
-  so rather than repeating it.
+- **"The connection to ... failed"** - the transport died. No call is retried
+  automatically. The server's `readOnlyHint` is untrusted, and a failed
+  response does not prove the operation did not run. Say it may have completed
+  before considering another call.
 
-Never retry a write that reported a connection failure without asking the user
-first.
+Calls time out after two minutes. A timeout does not prove the operation
+failed; do not repeat it automatically.
+
+## Using the Hub from another agent
+
+MCP Hub also exposes enabled tools through the authenticated Streamable HTTP
+endpoint `/api/v1/plugins/mcp-hub/http/mcp`. Configure the agent with the
+`x-bb-plugin-token` header; obtain the token with `bb plugin token mcp-hub`.
+The same server and tool switches apply to BB's native tools and this endpoint.
 
 ## What a gateway is
 

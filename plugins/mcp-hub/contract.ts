@@ -9,6 +9,7 @@ import { z } from "zod";
 
 /** Realtime channel published after every mutation; clients refetch on it. */
 export const MCP_CHANGED = "mcp-changed";
+export const MCP_HTTP_API_PATH = "/api/v1/plugins/mcp-hub/http/mcp";
 
 export const transportSchema = z.enum(["stdio", "http"]);
 export const authSchema = z.enum(["none", "bearer", "headers", "oauth"]);

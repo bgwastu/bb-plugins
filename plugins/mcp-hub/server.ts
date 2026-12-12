@@ -19,6 +19,7 @@ import { createStore } from "./src/storage/store.js";
 import { registerCli } from "./src/server/cli.js";
 import { createHub, createRestarter, type Hub, type Restarter } from "./src/server/hub.js";
 import { quietLogger } from "./src/server/log.js";
+import { registerMcpEndpoint } from "./src/server/endpoint.js";
 import { registerProviderEnv } from "./src/server/provider-env.js";
 import { registerRpc } from "./src/server/rpc.js";
 import { resolveSelection, TOOL_LIMIT } from "./src/server/selection.js";
@@ -178,6 +179,7 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
   });
 
   registerRpc(bb, readyHub, noteOrigin);
+  registerMcpEndpoint(bb, { store, hub: readyHub, log });
   registerProviderEnv(bb);
   registerCli(bb, { store, connections, hub: readyHub });
   registerServices(bb, { hub: readyHub, log });
