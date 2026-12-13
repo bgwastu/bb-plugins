@@ -2,26 +2,48 @@
 //
 // An invisible composer banner watches the draft and swaps secrets for
 // spoiler pills:
-// - `||value||` is hidden at once, like a Discord or Reddit spoiler;
+// - `||value||` is hidden as soon as the caret is not inside it, like a
+//   Discord or Reddit spoiler;
 // - anything gitleaks recognizes is hidden after a short pause.
 // The value goes to the server (stored encrypted); the draft keeps only the pill.
 // A content script styles these pills as spoilers everywhere in the app.
-import { useEffect, useRef } from "react";
+// Clicking one in a message reveals it; clicking one in the composer turns it
+// back into `||value||` text to edit, hidden again once the caret leaves it.
+import { useEffect, useRef, useSyncExternalStore } from "react";
 import { definePluginApp, useComposer, useRpc } from "@get-bb/plugin-sdk/app";
 import type { rpcContract } from "./server";
-import { PLUGIN_ID, PROVIDER_ID, findRawSecret } from "./shared";
+import { PLUGIN_ID, PROVIDER_ID, blankRawSecrets, findRawSecrets, rawFor, type RawSecret } from "./shared";
 
 const SCAN_DELAY_MS = 500;
 /** Skip gitleaks unless the draft has a token-like run of 16+ characters. */
 const TOKEN_LIKE_RE = /[A-Za-z0-9_\-+/=.]{16,}/;
 
 type Composer = ReturnType<typeof useComposer>;
+type Rpc = ReturnType<typeof useRpc<typeof rpcContract>>;
+type Mention = Composer["draft"]["mentions"][number];
 
-/** Swap the first occurrence of `raw` in the draft for a pill. */
-function insertPill(composer: Composer, raw: string, id: string, label: string): boolean {
+/** An RPC client for the content script, which cannot use hooks. */
+let rpcClient: Rpc | null = null;
+/** Every mounted composer, so a click on a pill can open it for editing. */
+const composers = new Set<Composer>();
+/**
+ * Spoilers opened for editing, by value, so closing one unchanged puts its
+ * secret back without storing a copy.
+ */
+const opened = new Map<string, { id: string; label: string; composer: Composer }>();
+
+const isSecretPill = (m: Mention, id: string) =>
+  m.kind === "plugin" && m.pluginId === PLUGIN_ID && m.provider === PROVIDER_ID && m.id === id;
+
+/**
+ * Swap the first occurrence of `raw` in the draft for a pill. A secret found
+ * by the scan is only looked for outside `||...||` markers, so one being
+ * edited is left alone.
+ */
+function insertPill(composer: Composer, raw: string, id: string, label: string, outsideMarkers = false): boolean {
   let done = false;
   composer.replace((current) => {
-    const from = current.text.indexOf(raw);
+    const from = (outsideMarkers ? blankRawSecrets(current.text) : current.text).indexOf(raw);
     if (from < 0) return current;
     const to = from + raw.length;
     const delta = label.length - raw.length;
@@ -40,30 +62,138 @@ function insertPill(composer: Composer, raw: string, id: string, label: string):
   return done;
 }
 
+/** Swap the `nth` pill for secret `id` back to `raw` text. Returns its label, or null if this draft has no such pill. */
+function openPill(composer: Composer, id: string, nth: number, raw: string): string | null {
+  let label: string | null = null;
+  composer.replace((current) => {
+    const mine = current.mentions.filter((m) => isSecretPill(m, id));
+    const pill = mine[nth] ?? mine[0];
+    if (!pill) return current;
+    const delta = raw.length - (pill.to - pill.from);
+    label = pill.label;
+    return {
+      text: current.text.slice(0, pill.from) + raw + current.text.slice(pill.to),
+      mentions: current.mentions
+        .filter((m) => m !== pill)
+        .map((m) => (m.from >= pill.to ? { ...m, from: m.from + delta, to: m.to + delta } : m)),
+    };
+  });
+  return label;
+}
+
+// ---------- the caret ----------
+//
+// A `||secret||` stays raw text while the caret is inside it, so it can be
+// edited, and is hidden once the caret leaves or the composer loses focus.
+
+const EDITOR = '[contenteditable="true"]';
+
+/** A spoiler just opened, kept raw until the caret lands in it. */
+let pendingRaw: string | null = null;
+
+/** The text node and offset `offset` characters into `block`. */
+function pointAt(block: Element, offset: number): { node: Text; offset: number } | null {
+  const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+  let left = offset;
+  for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
+    if (left <= node.length) return { node, offset: left };
+    left -= node.length;
+  }
+  return null;
+}
+
+/** The `||secret||` around a caret position in a focused composer, if any. */
+function spotAt(node: Node | null, offset: number): { secret: RawSecret; block: Element } | null {
+  const el = node instanceof Element ? node : node?.parentElement;
+  const root = el?.closest(EDITOR);
+  if (!node || !el || !root || !root.contains(document.activeElement)) return null;
+  const p = el.closest("p");
+  const block = p && root.contains(p) ? p : root;
+  const range = document.createRange();
+  try {
+    range.setStart(block, 0);
+    range.setEnd(node, offset);
+  } catch {
+    return null;
+  }
+  const at = range.toString().length;
+  const secret = findRawSecrets(block.textContent ?? "").find((s) => s.index < at && at < s.index + s.raw.length);
+  return secret ? { secret, block } : null;
+}
+
+/** The `||secret||` markers being edited right now. */
+function editingRaws(): Set<string> {
+  const raws = new Set<string>();
+  if (pendingRaw) raws.add(pendingRaw);
+  const selection = document.getSelection();
+  if (selection) {
+    for (const [node, offset] of [
+      [selection.anchorNode, selection.anchorOffset],
+      [selection.focusNode, selection.focusOffset],
+    ] as const) {
+      const spot = spotAt(node, offset);
+      if (spot) raws.add(spot.secret.raw);
+    }
+  }
+  return raws;
+}
+
+const editingKey = () => [...editingRaws()].sort().join("\n");
+
+const caretListeners = new Set<() => void>();
+const CARET_EVENTS = ["selectionchange", "focusin", "focusout"] as const;
+const notifyCaret = () => caretListeners.forEach((listener) => listener());
+
+function subscribeCaret(listener: () => void) {
+  caretListeners.add(listener);
+  if (caretListeners.size === 1) for (const type of CARET_EVENTS) document.addEventListener(type, notifyCaret, true);
+  return () => {
+    caretListeners.delete(listener);
+    if (caretListeners.size === 0) for (const type of CARET_EVENTS) document.removeEventListener(type, notifyCaret, true);
+  };
+}
+
 function SecretWatcher() {
   const composer = useComposer();
   const rpc = useRpc<typeof rpcContract>();
   const busy = useRef(false);
   const scanAvailable = useRef(true);
   const text = composer.draft.text;
+  // Re-check when the caret enters or leaves a `||secret||`.
+  const editing = useSyncExternalStore(subscribeCaret, editingKey);
 
   const scope = composer.scope;
   const threadId = scope.kind === "thread" || scope.kind === "queued-message" ? scope.threadId : null;
 
-  // Lend this RPC client to the spoiler content script, which cannot use hooks.
   useEffect(() => {
-    revealClient = rpc;
+    rpcClient = rpc;
   }, [rpc]);
 
-  const hide = async (raw: string, value: string) => {
+  useEffect(() => {
+    composers.add(composer);
+    return () => {
+      composers.delete(composer);
+    };
+  }, [composer]);
+
+  const hide = async (raw: string, value: string, outsideMarkers = false) => {
     const { id, label } = await rpc.call("secret_put", { value, threadId });
-    return insertPill(composer, raw, id, label);
+    return insertPill(composer, raw, id, label, outsideMarkers);
   };
 
-  // `||value||`: hide immediately.
+  // `||value||`: hide at once, unless the caret is in it.
   useEffect(() => {
-    const match = findRawSecret(text);
-    if (!match || busy.current) return;
+    if (busy.current) return;
+    const keep = editingRaws();
+    const match = findRawSecrets(text).find((s) => !keep.has(s.raw));
+    if (!match) return;
+    const known = opened.get(match.value);
+    if (known?.composer === composer) {
+      // Closed unchanged: put the same secret back.
+      opened.delete(match.value);
+      insertPill(composer, match.raw, known.id, known.label);
+      return;
+    }
     busy.current = true;
     hide(match.raw, match.value)
       .catch(() => {
@@ -72,18 +202,19 @@ function SecretWatcher() {
       .finally(() => {
         busy.current = false;
       });
-  }, [text]);
+  }, [text, editing]);
 
-  // Detected secrets: scan after a short pause.
+  // Detected secrets: scan after a short pause. `||...||` is handled above.
   useEffect(() => {
-    if (!scanAvailable.current || !TOKEN_LIKE_RE.test(text)) return;
+    const plain = blankRawSecrets(text);
+    if (!scanAvailable.current || !TOKEN_LIKE_RE.test(plain)) return;
     const timer = setTimeout(async () => {
       if (busy.current) return;
       busy.current = true;
       try {
-        const { available, findings } = await rpc.call("secret_scan", { text });
+        const { available, findings } = await rpc.call("secret_scan", { text: plain });
         scanAvailable.current = available;
-        for (const f of findings) await hide(f.secret, f.secret);
+        for (const f of findings) await hide(f.secret, f.secret, true);
       } catch {
         // Detection is best effort; the server still blocks raw secrets on send.
       } finally {
@@ -99,11 +230,11 @@ function SecretWatcher() {
 // ---------- spoilers ----------
 //
 // Pills read like a Reddit or Discord spoiler: a solid block, as wide as the
-// secret, sitting in the line of text. Clicking it fetches the value from the
-// server and shows it in place, where it stays and can be selected and
-// copied. The value only ever lives in the page, never in the message.
-
-let revealClient: ReturnType<typeof useRpc<typeof rpcContract>> | null = null;
+// secret, sitting in the line of text. Clicking one in a message fetches the
+// value from the server and shows it in place, where it stays and can be
+// selected and copied. Clicking one in the composer opens it as `||value||`
+// text with the caret inside. The value only ever lives in the page, never in
+// a sent message.
 
 const PILL = `[data-prompt-mention-resource*='"pluginId":"${PLUGIN_ID}"']`;
 const VALUE = "data-secret-guard-value";
@@ -164,22 +295,106 @@ function secretIdOf(pill: Element): string | null {
   }
 }
 
-async function reveal(pill: HTMLElement) {
-  if (pill.hasAttribute("data-secret-revealed") || pill.hasAttribute("data-secret-loading")) return;
+/** Fetch a pill's value, pulsing the pill meanwhile. Undefined if it is busy or unknown. */
+async function fetchValue(pill: HTMLElement): Promise<string | null | undefined> {
+  if (pill.hasAttribute("data-secret-revealed") || pill.hasAttribute("data-secret-loading")) return undefined;
   const id = secretIdOf(pill);
-  if (!id || !revealClient) return;
+  if (!id || !rpcClient) return undefined;
   pill.setAttribute("data-secret-loading", "");
   try {
-    const { value } = await revealClient.call("secret_reveal", { id });
-    const span = document.createElement("span");
-    span.setAttribute(VALUE, "");
-    if (value === null) span.setAttribute("data-missing", "");
-    span.textContent = value ?? "secret no longer exists";
-    pill.append(span);
-    pill.setAttribute("data-secret-revealed", "");
+    return (await rpcClient.call("secret_reveal", { id })).value;
   } finally {
     pill.removeAttribute("data-secret-loading");
   }
+}
+
+function showValue(pill: HTMLElement, value: string | null) {
+  const span = document.createElement("span");
+  span.setAttribute(VALUE, "");
+  if (value === null) span.setAttribute("data-missing", "");
+  span.textContent = value ?? "secret no longer exists";
+  pill.append(span);
+  pill.setAttribute("data-secret-revealed", "");
+}
+
+async function reveal(pill: HTMLElement) {
+  const value = await fetchValue(pill);
+  if (value !== undefined) showValue(pill, value);
+}
+
+/** Put the caret before the closing `||` of `raw` in `root`. */
+function placeCaret(root: HTMLElement, raw: string): boolean {
+  const blocks: Element[] = Array.from(root.querySelectorAll("p"));
+  if (blocks.length === 0) blocks.push(root);
+  for (const block of blocks) {
+    const at = (block.textContent ?? "").indexOf(raw);
+    if (at < 0) continue;
+    const point = pointAt(block, at + raw.length - 2);
+    if (!point) return false;
+    root.focus({ preventScroll: true });
+    document.getSelection()?.setBaseAndExtent(point.node, point.offset, point.node, point.offset);
+    return true;
+  }
+  return false;
+}
+
+const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+
+/** Open a composer pill as `||value||` text with the caret inside. */
+async function edit(pill: HTMLElement, root: HTMLElement) {
+  const id = secretIdOf(pill);
+  if (!id) return;
+  // The same secret can appear more than once; open the one clicked.
+  const nth = Array.from(root.querySelectorAll(PILL)).filter((p) => secretIdOf(p) === id).indexOf(pill);
+  const value = await fetchValue(pill);
+  if (value === undefined) return;
+  const raw = value === null ? null : rawFor(value);
+  if (value === null || raw === null) {
+    // Gone, or a value `||...||` cannot hold (a line break, a `|`, edge
+    // spaces): show it instead.
+    showValue(pill, value);
+    return;
+  }
+
+  pendingRaw = raw;
+  let label: string | null = null;
+  let owner: Composer | null = null;
+  for (const composer of composers) {
+    try {
+      label = openPill(composer, id, Math.max(nth, 0), raw);
+    } catch {
+      // That composer closed.
+    }
+    if (label !== null) {
+      owner = composer;
+      break;
+    }
+  }
+  if (label === null || owner === null) {
+    pendingRaw = null;
+    showValue(pill, value);
+    return;
+  }
+  opened.set(value, { id, label, composer: owner });
+
+  // The editor redraws on its own schedule; wait for the text to appear.
+  for (let frame = 0; frame < 10 && !placeCaret(root, raw); frame++) await nextFrame();
+  await nextFrame();
+  if (pendingRaw === raw) pendingRaw = null;
+  notifyCaret();
+}
+
+/** Enter or Escape inside an open spoiler closes it instead of sending. */
+function closeOnKey(event: KeyboardEvent) {
+  if (event.isComposing || event.defaultPrevented) return;
+  if (event.key !== "Escape" && !(event.key === "Enter" && !event.shiftKey)) return;
+  const selection = document.getSelection();
+  const spot = selection?.isCollapsed ? spotAt(selection.focusNode, selection.focusOffset) : null;
+  if (!selection || !spot) return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  const point = pointAt(spot.block, spot.secret.index + spot.secret.raw.length);
+  if (point) selection.setBaseAndExtent(point.node, point.offset, point.node, point.offset);
 }
 
 function hideAll() {
@@ -200,21 +415,26 @@ export default definePluginApp((app) => {
       style.textContent = SPOILER_CSS;
       document.head.append(style);
 
-      // Like a Reddit spoiler: the first click reveals, and a revealed
-      // spoiler is plain selectable text from then on. Pills never pass the
-      // click on to the host.
+      // In a message, like a Reddit spoiler: the first click reveals, and a
+      // revealed spoiler is plain selectable text from then on. In the
+      // composer, a click opens it for editing. Pills never pass the click
+      // on to the host.
       const onClick = (event: MouseEvent) => {
         const pill = (event.target as Element | null)?.closest?.(PILL);
         if (!(pill instanceof HTMLElement)) return;
         event.stopPropagation();
         if (pill.hasAttribute("data-secret-revealed")) return;
         event.preventDefault();
-        void reveal(pill).catch(() => undefined);
+        const root = pill.closest(EDITOR);
+        const done = root instanceof HTMLElement ? edit(pill, root) : reveal(pill);
+        void done.catch(() => undefined);
       };
       document.addEventListener("click", onClick, true);
+      document.addEventListener("keydown", closeOnKey, true);
 
       return () => {
         document.removeEventListener("click", onClick, true);
+        document.removeEventListener("keydown", closeOnKey, true);
         style.remove();
         hideAll();
       };

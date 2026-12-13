@@ -19,14 +19,31 @@ export interface RawSecret {
   raw: string;
   /** The secret inside it. */
   value: string;
+  /** Where `raw` starts in the scanned text. */
+  index: number;
+}
+
+/** Every `||secret||` outside code, in order. */
+export function findRawSecrets(text: string): RawSecret[] {
+  const found: RawSecret[] = [];
+  for (const match of text.matchAll(SCAN_RE)) {
+    if (match[1] !== undefined) found.push({ raw: match[0], value: match[1], index: match.index });
+  }
+  return found;
 }
 
 /** The first `||secret||` outside code, or null. */
-export function findRawSecret(text: string): RawSecret | null {
-  for (const match of text.matchAll(SCAN_RE)) {
-    if (match[1] !== undefined) return { raw: match[0], value: match[1] };
-  }
-  return null;
+export const findRawSecret = (text: string): RawSecret | null => findRawSecrets(text)[0] ?? null;
+
+/** `text` with every `||secret||` blanked out, keeping offsets. */
+export const blankRawSecrets = (text: string) =>
+  text.replace(SCAN_RE, (match, value: string | undefined) => (value === undefined ? match : " ".repeat(match.length)));
+
+/** The marker for `value`, or null if `||value||` would not read back as exactly that secret. */
+export function rawFor(value: string): string | null {
+  const raw = `||${value}||`;
+  const found = findRawSecrets(raw);
+  return found.length === 1 && found[0]?.raw === raw ? raw : null;
 }
 
 /** Longest mask; longer secrets still show this many bullets. */
