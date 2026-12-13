@@ -41,6 +41,7 @@ const isSecretPill = (m: Mention, id: string) =>
  * edited is left alone.
  */
 function insertPill(composer: Composer, raw: string, id: string, label: string, outsideMarkers = false): boolean {
+  const caret = markCaret(raw, label);
   let done = false;
   composer.replace((current) => {
     const from = (outsideMarkers ? blankRawSecrets(current.text) : current.text).indexOf(raw);
@@ -59,6 +60,8 @@ function insertPill(composer: Composer, raw: string, id: string, label: string, 
       ].sort((a, b) => a.from - b.from),
     };
   });
+  // Replacing the draft sends the caret to the end; put it back.
+  if (done && caret) void restoreCaret(caret);
   return done;
 }
 
@@ -91,24 +94,22 @@ const EDITOR = '[contenteditable="true"]';
 /** A spoiler just opened, kept raw until the caret lands in it. */
 let pendingRaw: string | null = null;
 
-/** The text node and offset `offset` characters into `block`. */
-function pointAt(block: Element, offset: number): { node: Text; offset: number } | null {
-  const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
-  let left = offset;
-  for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
-    if (left <= node.length) return { node, offset: left };
-    left -= node.length;
-  }
-  return null;
+const LOCKED = '[contenteditable="false"]';
+
+/** The paragraphs of a composer, or the composer itself if it has none. */
+function blocksOf(root: Element): Element[] {
+  const blocks: Element[] = Array.from(root.querySelectorAll("p"));
+  return blocks.length > 0 ? blocks : [root];
 }
 
-/** The `||secret||` around a caret position in a focused composer, if any. */
-function spotAt(node: Node | null, offset: number): { secret: RawSecret; block: Element } | null {
-  const el = node instanceof Element ? node : node?.parentElement;
-  const root = el?.closest(EDITOR);
-  if (!node || !el || !root || !root.contains(document.activeElement)) return null;
+/** The block a node is in. */
+function blockOf(root: Element, el: Element): Element {
   const p = el.closest("p");
-  const block = p && root.contains(p) ? p : root;
+  return p && root.contains(p) ? p : root;
+}
+
+/** Characters from the start of `block` to a caret position. */
+function offsetIn(block: Element, node: Node, offset: number): number | null {
   const range = document.createRange();
   try {
     range.setStart(block, 0);
@@ -116,7 +117,88 @@ function spotAt(node: Node | null, offset: number): { secret: RawSecret; block: 
   } catch {
     return null;
   }
-  const at = range.toString().length;
+  return range.toString().length;
+}
+
+type Point = { node: Node; offset: number };
+
+/**
+ * The caret position `offset` characters into `block`, counting a pill's
+ * label as its text. Never inside a pill: a position within one snaps to
+ * just after it.
+ */
+function pointAt(block: Element, offset: number): Point | null {
+  const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+  let left = offset;
+  let afterPill: Point | null = null;
+  let lastPill: Element | null = null;
+  for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
+    const pill = node.parentElement?.closest(LOCKED);
+    if (pill && pill !== block && block.contains(pill) && pill.parentNode) {
+      if (pill === lastPill) continue;
+      lastPill = pill;
+      const index = Array.prototype.indexOf.call(pill.parentNode.childNodes, pill);
+      const size = pill.textContent?.length ?? 0;
+      if (left <= 0) return { node: pill.parentNode, offset: index };
+      if (left < size) return { node: pill.parentNode, offset: index + 1 };
+      left -= size;
+      afterPill = { node: pill.parentNode, offset: index + 1 };
+      continue;
+    }
+    if (left <= node.length) return { node, offset: left };
+    left -= node.length;
+    afterPill = null;
+  }
+  return left === 0 ? afterPill : null;
+}
+
+/** Where the caret should be after `raw` in its block becomes `label`. */
+interface CaretMark {
+  root: HTMLElement;
+  block: number;
+  offset: number;
+  raw: string;
+  at: number;
+}
+
+function markCaret(raw: string, label: string): CaretMark | null {
+  const selection = document.getSelection();
+  const node = selection?.focusNode;
+  const el = node instanceof Element ? node : node?.parentElement;
+  const root = el?.closest(EDITOR);
+  if (!selection || !node || !el || !(root instanceof HTMLElement) || document.activeElement !== root) return null;
+  const block = blockOf(root, el);
+  let offset = offsetIn(block, node, selection.focusOffset);
+  if (offset === null) return null;
+  const at = (block.textContent ?? "").indexOf(raw);
+  if (at >= 0 && offset >= at + raw.length) offset += label.length - raw.length;
+  else if (at >= 0 && offset > at) offset = at + label.length;
+  return { root, block: blocksOf(root).indexOf(block), offset, raw, at };
+}
+
+async function restoreCaret(mark: CaretMark) {
+  for (let frame = 0; frame < 10; frame++) {
+    await nextFrame();
+    const block = blocksOf(mark.root)[mark.block];
+    if (!block || document.activeElement !== mark.root) return;
+    // Not redrawn yet.
+    if (mark.at >= 0 && (block.textContent ?? "").startsWith(mark.raw, mark.at)) continue;
+    const point = pointAt(block, mark.offset);
+    if (point) document.getSelection()?.setBaseAndExtent(point.node, point.offset, point.node, point.offset);
+    return;
+  }
+}
+
+const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+
+/** The `||secret||` around a caret position in a focused composer, if any. */
+function spotAt(node: Node | null, offset: number): { secret: RawSecret; block: Element } | null {
+  const el = node instanceof Element ? node : node?.parentElement;
+  const root = el?.closest(EDITOR);
+  if (!node || !el || !root || !root.contains(document.activeElement)) return null;
+  const block = blockOf(root, el);
+  const at = offsetIn(block, node, offset);
+  if (at === null) return null;
   const secret = findRawSecrets(block.textContent ?? "").find((s) => s.index < at && at < s.index + s.raw.length);
   return secret ? { secret, block } : null;
 }
@@ -324,9 +406,7 @@ async function reveal(pill: HTMLElement) {
 
 /** Put the caret before the closing `||` of `raw` in `root`. */
 function placeCaret(root: HTMLElement, raw: string): boolean {
-  const blocks: Element[] = Array.from(root.querySelectorAll("p"));
-  if (blocks.length === 0) blocks.push(root);
-  for (const block of blocks) {
+  for (const block of blocksOf(root)) {
     const at = (block.textContent ?? "").indexOf(raw);
     if (at < 0) continue;
     const point = pointAt(block, at + raw.length - 2);
@@ -337,8 +417,6 @@ function placeCaret(root: HTMLElement, raw: string): boolean {
   }
   return false;
 }
-
-const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 
 /** Open a composer pill as `||value||` text with the caret inside. */
 async function edit(pill: HTMLElement, root: HTMLElement) {
