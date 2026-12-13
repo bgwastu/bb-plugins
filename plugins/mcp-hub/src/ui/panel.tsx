@@ -3,9 +3,10 @@ import { experimental_Icon as Icon, useBbNavigate } from "@get-bb/plugin-sdk/app
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
-import { MCP_HTTP_API_PATH, type ServerView, type ToolProblem, type ToolView } from "../../contract.js";
+import { type ServerView, type ToolProblem, type ToolView } from "../../contract.js";
 import { currentOrigin, errorText, useConnect, useSnapshot } from "./data.js";
 import { useApi } from "./rpc.js";
+import { HubAccess } from "./credentials.js";
 import { ServerDetail } from "./server-detail.js";
 import { ServerFormDialog } from "./server-form.js";
 import { estimateToolContext, formatEstimatedTokens } from "./token-estimate.js";
@@ -96,6 +97,7 @@ export function McpPanel({ subPath }: { subPath: string }) {
   const [toggling, setToggling] = useState<string[]>([]);
   const [query, setQuery] = useState("");
   const [refreshing, setRefreshing] = useState(false);
+  const [accessOpen, setAccessOpen] = useState(false);
   const onChanged = useCallback(() => void refresh(), [refresh]);
   const connect = useConnect(rpc, onChanged);
   const goToPanel = useCallback((serverId?: string) => navigate.toPluginPanel("mcp-hub", {
@@ -114,7 +116,6 @@ export function McpPanel({ subPath }: { subPath: string }) {
   const problems: ToolProblem[] = snapshot?.problems ?? [];
   const tokenEstimate = useMemo(() => estimateToolContext(servers, tools, problems), [servers, tools, problems]);
   const connected = servers.filter((server) => server.enabled && server.state === "ready").length;
-  const hubEndpoint = `${currentOrigin() ?? "https://<bb-host>"}${MCP_HTTP_API_PATH}`;
   const term = query.trim().toLowerCase();
   const visible = servers.filter((server) =>
     !term || [server.name, serverTarget(server)].some((value) => value.toLowerCase().includes(term)));
@@ -187,26 +188,25 @@ export function McpPanel({ subPath }: { subPath: string }) {
           </div>
         </header>
 
-        <details className="rounded-lg border bg-card">
+        <details className="rounded-lg border bg-card" onToggle={(event) => setAccessOpen(event.currentTarget.open)}>
           <summary className="cursor-pointer list-none px-4 py-3 [&::-webkit-details-marker]:hidden">
             <span className="text-sm font-medium">Connect an agent outside BB</span>
             <span className="mt-1 block text-sm text-muted-foreground">
               Use the Hub endpoint when you launch an MCP client outside BB.
             </span>
           </summary>
-          <div className="space-y-3 border-t px-4 py-3 text-sm">
-            <div>
-              <p className="mb-1 text-xs font-medium text-muted-foreground">Streamable HTTP endpoint</p>
-              <code className="block overflow-x-auto rounded-md bg-muted px-3 py-2 text-xs">{hubEndpoint}</code>
+          {accessOpen && (
+            <div className="space-y-3 border-t px-4 py-3 text-sm">
+              <p>
+                Add a remote MCP server with this endpoint and the <code>x-bb-plugin-token</code> header. Calls use
+                the Hub’s server and tool switches.
+              </p>
+              <HubAccess />
+              <p className="text-muted-foreground">
+                Use HTTPS except for a loopback BB address. BB-launched agents receive Hub tools through BB directly.
+              </p>
             </div>
-            <p>
-              Add a remote MCP server with the header <code>x-bb-plugin-token</code>. Get its value with{" "}
-              <code>bb plugin token mcp-hub</code>. Calls use the Hub’s server and tool switches.
-            </p>
-            <p className="text-muted-foreground">
-              Use HTTPS except for a loopback BB address. BB-launched agents receive Hub tools through BB directly.
-            </p>
-          </div>
+          )}
         </details>
 
         <div aria-live="polite" className="empty:hidden">

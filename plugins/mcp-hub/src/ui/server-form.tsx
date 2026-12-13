@@ -1,7 +1,7 @@
 // Add or edit one server. The form asks what kind of thing is being added and
 // reveals only the fields that kind needs; a transport enum is the wrong first
 // question for anyone who is not already thinking in MCP wire terms.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -48,6 +48,7 @@ function PairEditor(props: {
   secret?: boolean;
 }) {
   const { pairs, onChange } = props;
+  const [shown, setShown] = useState(false);
   return (
     <div className="space-y-1.5">
       {pairs.map((pair, index) => (
@@ -65,7 +66,7 @@ function PairEditor(props: {
           <Input
             value={pair.value}
             placeholder={props.valuePlaceholder}
-            type={props.secret ? "password" : "text"}
+            type={props.secret && !shown ? "password" : "text"}
             className="h-8 font-mono text-xs"
             onChange={(event) => {
               const next = [...pairs];
@@ -94,6 +95,18 @@ function PairEditor(props: {
       >
         + {props.addLabel}
       </Button>
+      {props.secret && pairs.length > 0 ? (
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="h-7 px-1.5 text-xs text-muted-foreground"
+          aria-pressed={shown}
+          onClick={() => setShown(!shown)}
+        >
+          {shown ? "Hide values" : "Show values"}
+        </Button>
+      ) : null}
     </div>
   );
 }
@@ -128,6 +141,8 @@ export function ServerFormDialog({ open, onOpenChange, server, onSaved }: Server
   const [headersTouched, setHeadersTouched] = useState(false);
   const [env, setEnv] = useState<Pair[]>([]);
   const [envTouched, setEnvTouched] = useState(false);
+  // Read by the stored-values load, which must not refill rows someone already edited.
+  const touched = useRef({ headers: false, env: false });
   const [clientId, setClientId] = useState("");
   const [clientSecret, setClientSecret] = useState("");
   const [clientSecretTouched, setClientSecretTouched] = useState(false);
@@ -153,6 +168,7 @@ export function ServerFormDialog({ open, onOpenChange, server, onSaved }: Server
     setHeadersTouched(false);
     setEnv([]);
     setEnvTouched(false);
+    touched.current = { headers: false, env: false };
     setClientId(server?.oauthClientId ?? "");
     setClientSecret("");
     setClientSecretTouched(false);
@@ -161,6 +177,25 @@ export function ServerFormDialog({ open, onOpenChange, server, onSaved }: Server
     setBusy(false);
     setError(null);
   }, [open, server]);
+
+  // Stored headers and variables come back as editable rows, so changing one
+  // value does not mean typing all the others again. Untouched rows are not
+  // sent, which keeps what is stored.
+  const serverId = server?.id ?? null;
+  const loadStored = open && serverId !== null && Boolean(server?.hasHeaders || server?.hasEnv);
+  useEffect(() => {
+    if (!loadStored || serverId === null) return;
+    let cancelled = false;
+    void rpc.serverCredentials({ id: serverId }).then((stored) => {
+      if (cancelled) return;
+      const pairs = (values: Record<string, string>) => Object.entries(values).map(([name, value]) => ({ name, value }));
+      if (!touched.current.headers) setHeaders(pairs(stored.headers));
+      if (!touched.current.env) setEnv(pairs(stored.env));
+    }).catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [loadStored, serverId, rpc]);
 
   const canSave = useMemo(() => {
     if (busy) return false;
@@ -325,6 +360,7 @@ export function ServerFormDialog({ open, onOpenChange, server, onSaved }: Server
                     onChange={(next) => {
                       setHeaders(next);
                       setHeadersTouched(true);
+                      touched.current.headers = true;
                     }}
                     namePlaceholder="X-Api-Key"
                     valuePlaceholder="value"
@@ -447,6 +483,7 @@ export function ServerFormDialog({ open, onOpenChange, server, onSaved }: Server
                       onChange={(next) => {
                         setEnv(next);
                         setEnvTouched(true);
+                        touched.current.env = true;
                       }}
                       namePlaceholder="API_KEY"
                       valuePlaceholder="value"

@@ -11,10 +11,10 @@ import type { ServerRecord, Store, ToolRecord } from "../storage/store.js";
 import type { ConnectionManager } from "../mcp/connection.js";
 import type { ExecuteOutcome } from "../mcp/execute.js";
 import { executeTool } from "../mcp/execute.js";
-import type { ServerInput, ServerView, Snapshot, ToolView } from "../../contract.js";
+import type { Credentials, ServerInput, ServerView, Snapshot, ToolView } from "../../contract.js";
 import { oauthRedirectUriFor } from "../../contract.js";
 import { resolveSelection } from "./selection.js";
-import { storedRedirectUri } from "../mcp/oauth.js";
+import { describeGrant, forgetTokens, hasTokens, storedRedirectUri } from "../mcp/oauth.js";
 import { checkToolSchema } from "./tools.js";
 
 export interface Restarter {
@@ -104,6 +104,12 @@ export interface Hub {
   completeOAuth(id: string, code: string, origin?: string): Promise<{ tools: number; error: string | null }>;
   /** The server a callback's `state` belongs to, or null. */
   resolveOAuthState(state: string): string | null;
+  /** What is stored for one server, values included, for the Credentials tab. */
+  credentials(id: string): Credentials;
+  /** Forgets the OAuth grant and disconnects; the next connect asks to sign in. */
+  signOut(id: string): Promise<void>;
+  /** Replaces the bearer token (`""` removes it) and reconnects. */
+  setBearer(id: string, bearer: string, origin?: string): Promise<{ tools: number; error: string | null }>;
   setToolEnabled(names: string[], enabled: boolean): number;
   runTool(request: { serverId: string; tool: string; arguments: unknown; threadId?: string }): Promise<ExecuteOutcome>;
   calls(serverId: string, limit: number): ReturnType<Store["listCalls"]>;
@@ -138,6 +144,7 @@ export function createHub(bb: BbPluginApi, deps: HubDeps): Hub {
     hasHeaders: boolean;
     hasEnv: boolean;
     hasOAuthClientSecret: boolean;
+    hasOAuthTokens: boolean;
   } {
     const stored = secrets.get(id);
     return {
@@ -145,6 +152,7 @@ export function createHub(bb: BbPluginApi, deps: HubDeps): Hub {
       hasHeaders: Object.keys(stored.headers ?? {}).length > 0,
       hasEnv: Object.keys(stored.env ?? {}).length > 0,
       hasOAuthClientSecret: Boolean(stored.oauthClientSecret),
+      hasOAuthTokens: hasTokens(secrets, id),
     };
   }
 
@@ -476,6 +484,52 @@ export function createHub(bb: BbPluginApi, deps: HubDeps): Hub {
         deps.publish();
         return { tools: 0, error: message };
       }
+    },
+
+    credentials(id) {
+      const server = store.getServer(id);
+      if (!server) throw new Error("That server no longer exists.");
+      const stored = secrets.get(id);
+      return {
+        bearer: stored.bearer ?? null,
+        headers: stored.headers ?? {},
+        env: stored.env ?? {},
+        oauth: server.auth === "oauth" ? describeGrant(secrets, id, server.oauthClientId) : null,
+      };
+    },
+
+    async signOut(id) {
+      const server = store.getServer(id);
+      if (!server) throw new Error("That server no longer exists.");
+      invalidate(id);
+      forgetTokens(secrets, id);
+      await connections.close(id);
+      deps.publish();
+      // Connecting without a grant is what moves the server to "Sign-in
+      // needed", so the panel offers Sign in instead of a stale Connected.
+      if (server.enabled && server.auth === "oauth") {
+        void refresh(id).catch(() => undefined);
+      }
+    },
+
+    async setBearer(id, bearer, origin) {
+      const server = store.getServer(id);
+      if (!server) throw new Error("That server no longer exists.");
+      if (server.auth !== "bearer") throw new Error(`"${server.name}" does not use a bearer token.`);
+      const token = bearer.trim();
+      invalidate(id);
+      secrets.update(id, (current) => {
+        const next: ServerSecrets = { ...current };
+        if (token === "") delete next.bearer;
+        else next.bearer = token;
+        return next;
+      });
+      // The old token lives in the open transport's headers.
+      await connections.close(id);
+      deps.publish();
+      if (!server.enabled) return { tools: 0, error: null };
+      const result = await connect(server, origin, true);
+      return { tools: result.tools, error: result.error };
     },
 
     setToolEnabled(names, enabled) {

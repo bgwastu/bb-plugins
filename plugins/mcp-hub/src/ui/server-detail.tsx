@@ -11,6 +11,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import type { CallView, ServerView, ToolProblem, ToolView } from "../../contract.js";
+import { ServerCredentials } from "./credentials.js";
 import { currentOrigin, errorText, useConnect } from "./data.js";
 import { useApi } from "./rpc.js";
 import { nextAction, plural, serverState, serverTarget } from "./server-status.js";
@@ -41,7 +42,7 @@ export function ServerDetail(props: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
-  const [view, setView] = useState<"tools" | "calls">("tools");
+  const [view, setView] = useState<"tools" | "calls" | "credentials">("tools");
   const [search, setSearch] = useState("");
   const [showRemoved, setShowRemoved] = useState(false);
   const [callsError, setCallsError] = useState<string | null>(null);
@@ -155,7 +156,7 @@ export function ServerDetail(props: {
           )}
 
           <div role="tablist" aria-label="Server details" className="flex items-center gap-4 border-b">
-            {([["tools", `Tools`], ["calls", "Recent calls"]] as const).map(([id, label]) => (
+            {([["tools", "Tools"], ["calls", "Recent calls"], ["credentials", "Credentials"]] as const).map(([id, label]) => (
               <button key={id} type="button" role="tab" aria-selected={view === id}
                 className={`-mb-px border-b-2 px-0.5 pb-2 text-sm transition-colors ${view === id
                   ? "border-foreground font-medium text-foreground"
@@ -284,6 +285,10 @@ export function ServerDetail(props: {
               </div>
             )}
           </div>}
+
+          {view === "credentials" && (
+            <ServerCredentials server={server} onEdit={props.onEdit} onChanged={props.onChanged} />
+          )}
 
           <div className="flex items-center gap-1 border-t pt-3">
             <Button size="sm" variant="ghost" onClick={props.onEdit}>

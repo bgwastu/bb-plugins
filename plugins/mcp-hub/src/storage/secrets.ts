@@ -1,5 +1,6 @@
 // Credentials live in one 0600 JSON file next to the plugin database, never in
-// the database itself and never in an RPC response. The file is small (a few
+// the database itself. They leave it only for the panel's explicit
+// `server_credentials` request and for the MCP transport that needs them. The file is small (a few
 // servers), so it is read once and rewritten atomically on every change.
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -7,6 +8,8 @@ import path from "node:path";
 export interface OAuthSecrets {
   /** `OAuthTokens` as the MCP SDK stores them. */
   tokens?: Record<string, unknown>;
+  /** When `tokens` was saved, so `expires_in` can become a time. */
+  tokensSavedAt?: number;
   /** Dynamically registered client, as the MCP SDK stores it. */
   client?: Record<string, unknown>;
   /** The redirect URI the registered client and the pending flow were made for. */

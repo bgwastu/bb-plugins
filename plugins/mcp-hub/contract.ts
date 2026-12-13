@@ -2,8 +2,10 @@
 // (`useRpc`). Both sides import from here, so a schema change fails to compile
 // on whichever side did not follow.
 //
-// The panel never receives a credential: every secret field here is
-// write-only, and the views say only whether one is stored.
+// The snapshot never carries a credential: the views say only whether one is
+// stored. A value reaches the panel only through `server_credentials` or
+// `hub_token`, which the panel calls when someone opens the Credentials tab
+// or asks to see the Hub token.
 import { defineRpcContract } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 
@@ -58,6 +60,8 @@ export const serverViewSchema = z.object({
   hasHeaders: z.boolean(),
   hasEnv: z.boolean(),
   hasOAuthClientSecret: z.boolean(),
+  /** An OAuth grant is stored, so the server can be signed out of. */
+  hasOAuthTokens: z.boolean(),
   /** The redirect URI this browser would use, when an origin is known. */
   redirectUri: z.string().nullable(),
   /** The URI a stored client was registered with, when it differs. */
@@ -145,6 +149,26 @@ export const toolResultSchema = z.object({
 });
 export type ToolResult = z.infer<typeof toolResultSchema>;
 
+/** What is stored for one server, values included. Only sent on request. */
+export const credentialsSchema = z.object({
+  bearer: z.string().nullable(),
+  headers: z.record(z.string(), z.string()),
+  env: z.record(z.string(), z.string()),
+  oauth: z
+    .object({
+      accessToken: z.string().nullable(),
+      tokenType: z.string().nullable(),
+      scope: z.string().nullable(),
+      hasRefreshToken: z.boolean(),
+      /** Epoch ms, when the provider said how long the token lasts. */
+      expiresAt: z.number().nullable(),
+      /** The client the grant was issued to: hand-registered or dynamic. */
+      clientId: z.string().nullable(),
+    })
+    .nullable(),
+});
+export type Credentials = z.infer<typeof credentialsSchema>;
+
 const empty = z.object({});
 const restartResultSchema = z.object({ restarted: z.boolean(), deferred: z.boolean() });
 
@@ -200,6 +224,30 @@ export const contract = defineRpcContract({
   oauth_complete: {
     input: z.object({ id: z.string(), code: z.string(), origin: z.string().optional() }),
     output: z.object({ tools: z.number(), error: z.string().nullable() }),
+  },
+
+  /** Stored credentials for one server, values included. */
+  server_credentials: {
+    input: z.object({ id: z.string() }),
+    output: credentialsSchema,
+  },
+
+  /** Forgets the OAuth grant (not a hand-registered client) and disconnects. */
+  server_sign_out: {
+    input: z.object({ id: z.string() }),
+    output: empty,
+  },
+
+  /** Replaces (or, with `""`, removes) the bearer token and reconnects. */
+  server_set_bearer: {
+    input: z.object({ id: z.string(), bearer: z.string(), origin: z.string().optional() }),
+    output: z.object({ tools: z.number(), error: z.string().nullable() }),
+  },
+
+  /** The `x-bb-plugin-token` for the Hub endpoint; `rotate` issues a new one. */
+  hub_token: {
+    input: z.object({ rotate: z.boolean() }),
+    output: z.object({ token: z.string() }),
   },
 
   tool_enabled: {

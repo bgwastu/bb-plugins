@@ -14,11 +14,27 @@ in the same shape a native tool returns.
 
 **The MCP page** shows server status, tool counts, and global switches. Filter
 by name or status, then open a server for its connection details, searchable
-tools, and recent calls.
+tools, recent calls, and credentials.
 
 **The MCP button in the composer** shows the number of connected servers. Open
 it to refresh tools, see server status, or change the global switches. On
 compact composers, open **MCP servers** from the plus menu.
+
+## Credentials
+
+A server's **Credentials** tab shows what BB stores for it, masked until you
+press **Show**; **Copy** works without revealing the value.
+
+- **OAuth**: the access token, when it expires, and whether it renews on its
+  own. **Sign out** forgets the grant, and the server asks you to sign in again.
+  **Switch account** signs out and starts a new sign-in right away. Signing out
+  does not revoke the grant at the provider; remove BB MCP Hub from your
+  connected apps there to do that.
+- **Bearer token**: show, copy, change, or remove the token. Saving a new
+  token reconnects the server.
+- **Custom headers** and a local command's **environment variables**: each
+  value can be shown or copied. The edit form loads stored rows, so you can
+  change one value without typing the others again.
 
 ## One switch per server
 
@@ -51,8 +67,10 @@ as background shells or subagents.
 
 MCP Hub serves its enabled tools at
 `/api/v1/plugins/mcp-hub/http/mcp`. Configure an agent's remote MCP transport
-to use that URL with the `x-bb-plugin-token` header. Run
-`bb plugin token mcp-hub` to print the token. The endpoint requires HTTPS,
+to use that URL with the `x-bb-plugin-token` header. Open **Connect an agent
+outside BB** on the MCP page to show or copy the token, copy a ready-made
+client config, or rotate the token (clients using the old one stop working).
+`bb plugin token mcp-hub` prints it too, and `--rotate` issues a new one. The endpoint requires HTTPS,
 except for loopback addresses, and checks same-origin requests when an Origin
 header is present.
 

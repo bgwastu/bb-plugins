@@ -29,6 +29,11 @@ export function useApi() {
       oauthResolve: (input: { state: string }) => rpc.call("oauth_resolve", input),
       oauthComplete: (input: { id: string; code: string; origin?: string }) =>
         rpc.call("oauth_complete", input),
+      serverCredentials: (input: { id: string }) => rpc.call("server_credentials", input),
+      serverSignOut: (input: { id: string }) => rpc.call("server_sign_out", input),
+      serverSetBearer: (input: { id: string; bearer: string; origin?: string }) =>
+        rpc.call("server_set_bearer", input),
+      hubToken: (input: { rotate: boolean }) => rpc.call("hub_token", input),
       toolEnabled: (input: { names: string[]; enabled: boolean }) => rpc.call("tool_enabled", input),
       toolCall: (input: { serverId: string; tool: string; arguments: Record<string, unknown> }) =>
         rpc.call("tool_call", input),

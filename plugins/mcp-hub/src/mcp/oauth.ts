@@ -109,6 +109,7 @@ export function createOAuthProvider(options: OAuthProviderOptions): HubOAuthProv
         oauth: {
           ...oauthOf(current),
           tokens: tokens as unknown as Record<string, unknown>,
+          tokensSavedAt: Date.now(),
           // A completed flow has nothing left to route and nothing left to
           // verify; keeping them would let a replay of the callback find a
           // verifier for a code already spent.
@@ -144,7 +145,10 @@ export function createOAuthProvider(options: OAuthProviderOptions): HubOAuthProv
     invalidateCredentials(scope) {
       write((current) => {
         const oauth = { ...oauthOf(current) };
-        if (scope === "all" || scope === "tokens") oauth.tokens = undefined;
+        if (scope === "all" || scope === "tokens") {
+          oauth.tokens = undefined;
+          oauth.tokensSavedAt = undefined;
+        }
         if (scope === "all" || scope === "client") oauth.client = undefined;
         if (scope === "all" || scope === "verifier") {
           oauth.codeVerifier = undefined;
@@ -178,6 +182,35 @@ export function hasTokens(secrets: SecretStore, serverId: string): boolean {
 export function forgetTokens(secrets: SecretStore, serverId: string): void {
   secrets.update(serverId, (current) => ({
     ...current,
-    oauth: { ...oauthOf(current), tokens: undefined, state: undefined, codeVerifier: undefined },
+    oauth: {
+      ...oauthOf(current),
+      tokens: undefined,
+      tokensSavedAt: undefined,
+      state: undefined,
+      codeVerifier: undefined,
+    },
   }));
+}
+
+/** The stored grant, described for the Credentials tab. */
+export function describeGrant(secrets: SecretStore, serverId: string, staticClientId: string | null) {
+  const oauth = secrets.get(serverId).oauth ?? {};
+  const tokens = (oauth.tokens ?? {}) as {
+    access_token?: unknown;
+    token_type?: unknown;
+    scope?: unknown;
+    refresh_token?: unknown;
+    expires_in?: unknown;
+  };
+  const text = (value: unknown): string | null => (typeof value === "string" && value.length > 0 ? value : null);
+  const expiresIn = typeof tokens.expires_in === "number" ? tokens.expires_in : null;
+  const client = oauth.client as { client_id?: unknown } | undefined;
+  return {
+    accessToken: text(tokens.access_token),
+    tokenType: text(tokens.token_type),
+    scope: text(tokens.scope),
+    hasRefreshToken: text(tokens.refresh_token) !== null,
+    expiresAt: expiresIn !== null && oauth.tokensSavedAt ? oauth.tokensSavedAt + expiresIn * 1000 : null,
+    clientId: staticClientId ?? text(client?.client_id),
+  };
 }
