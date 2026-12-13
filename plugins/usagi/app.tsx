@@ -284,28 +284,52 @@ function UsagiDashboardPage() {
 
 
 /** One account in the homepage strip: every meter on one dense line each. */
-function MiniTile({ item, providers, icons }: {
+/** The homepage shows at most this many meters per account; View all has the rest. */
+const HOMEPAGE_METERS = 2;
+/** Below this much left, the homepage also shows when the meter resets. */
+const LOW_LEFT_PERCENT = 25;
+
+/** Percent left on a meter, or null when it has no limit. */
+function meterLeftPercent(meter: UsagiMeter): number | null {
+  const hasLimit = meter.limit != null && meter.limit > 0;
+  const used = meter.usedPercent != null ? clampPercent(meter.usedPercent)
+    : hasLimit && meter.remaining != null ? clampPercent(((meter.limit! - meter.remaining) / meter.limit!) * 100)
+      : hasLimit && meter.used != null ? clampPercent((meter.used / meter.limit!) * 100) : null;
+  return used != null ? 100 - used : null;
+}
+
+/** Quota meters first, then counters. */
+function homepageMeters(meters: UsagiMeter[]): UsagiMeter[] {
+  const quotas = meters.filter((m) => meterLeftPercent(m) != null);
+  const counters = meters.filter((m) => meterLeftPercent(m) == null);
+  return [...quotas, ...counters].slice(0, HOMEPAGE_METERS);
+}
+
+function MiniTile({ item, providers, icons, showName }: {
   item: UsagiBoardData["accounts"][number];
   providers: UsagiBoardData["providers"];
   icons: UsagiProviderIcons;
+  /** Another account has the same provider, so name this one. */
+  showName: boolean;
 }) {
   const { account, usage } = item;
-  const meters = usage?.meters ?? [];
+  const label = providerLabel(providers, account.provider);
   const failed = usage?.status === "error" || account.authStatus === "reauth_required";
+  const meters = homepageMeters(usage?.meters ?? []);
+  const details = [label, account.name, usage?.plan].filter(Boolean).join(" · ");
   return (
-    <div className="flex min-w-0 flex-col gap-0.5 rounded-md border border-border/70 bg-background/40 px-1.5 py-1">
-      <div className="flex min-w-0 items-center gap-1">
+    <div className="min-w-0 space-y-1">
+      <div className="flex min-w-0 items-center gap-1.5" title={details}>
         <ProviderIcon provider={account.provider} size={12} svg={icons[account.provider]} />
-        <span className="shrink-0 text-[11px] font-semibold text-foreground">{providerLabel(providers, account.provider)}</span>
-        <span className="min-w-0 truncate text-[10px] text-muted-foreground" title={account.name}>{account.name}</span>
-        {usage?.plan ? <span className="ml-auto shrink-0 text-[8px] uppercase text-muted-foreground">{usage.plan}</span> : null}
+        <span className="truncate text-[11px] font-medium text-foreground">{label}</span>
+        {showName ? (
+          <span className="min-w-0 truncate text-[11px] text-muted-foreground">{account.name.split("@")[0]}</span>
+        ) : null}
       </div>
       {failed ? (
-        <p className="line-clamp-2 text-[10px] leading-snug text-rose-500" title={usage?.error}>
-          {usage?.error || "Sign in again"}
-        </p>
+        <p className="truncate text-[11px] text-rose-500" title={usage?.error}>Sign in again</p>
       ) : meters.length === 0 ? (
-        <p className="text-[10px] text-muted-foreground">No usage reported</p>
+        <p className="text-[11px] text-muted-foreground">No usage yet</p>
       ) : (
         meters.map((meter) => <MiniMeter key={meter.id} meter={meter} />)
       )}
@@ -314,74 +338,77 @@ function MiniTile({ item, providers, icons }: {
 }
 
 function MiniMeter({ meter }: { meter: UsagiMeter }) {
-  const hasLimit = meter.limit != null && meter.limit > 0;
-  const used = meter.usedPercent != null ? clampPercent(meter.usedPercent)
-    : hasLimit && meter.remaining != null ? clampPercent(((meter.limit! - meter.remaining) / meter.limit!) * 100)
-      : hasLimit && meter.used != null ? clampPercent((meter.used / meter.limit!) * 100) : null;
-  const left = used != null ? 100 - used : null;
+  const left = meterLeftPercent(meter);
   const reset = meter.resetsAt ? formatResetCountdown(meter.resetsAt) : null;
+  const hasReset = reset != null && reset !== "\u2014";
+  const low = left != null && left <= LOW_LEFT_PERCENT;
   const value = left != null
     ? `${Math.round(left)}%`
     : meter.used != null
-      ? meter.unit === "USD" ? `$${meter.used.toFixed(2)}` : `${meter.used.toLocaleString()}`
+      ? meter.unit === "USD" ? `$${meter.used.toFixed(2)}` : meter.used.toLocaleString()
       : "\u2014";
-  const colors = used != null ? meterFillColor(used) : null;
-  const hasReset = reset != null && reset !== "\u2014";
+  const colors = left != null ? meterFillColor(100 - left) : null;
   return (
-    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_2.5rem_auto] items-center gap-1 text-[10px] leading-tight"
-      title={`${meter.label}${left != null ? `: ${Math.round(left)}% left` : ""}${hasReset ? `, resets in ${reset}` : ""}`}>
-      <span className="truncate text-foreground/85">{meter.label}</span>
-      <span className="h-0.5 overflow-hidden rounded-full bg-muted">
-        {left != null && colors ? <span className={`block h-full rounded-full ${colors.bg}`} style={{ width: `${left}%` }} /> : null}
-      </span>
-      <span className="whitespace-nowrap text-right font-mono tabular-nums text-muted-foreground">
-        {value}{hasReset ? <span className="text-muted-foreground/70"> {reset}</span> : null}
+    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_2.5rem_auto] items-center gap-x-2 text-[11px] leading-4"
+      title={`${meter.label}${left != null ? `: ${Math.round(left)}% left` : `: ${value}`}${hasReset ? `, resets in ${reset}` : ""}`}>
+      <span className={cn("truncate text-muted-foreground", left == null && "col-span-2")}>{meter.label}</span>
+      {left != null && colors ? (
+        <span className="h-1 overflow-hidden rounded-full bg-muted">
+          <span className={`block h-full rounded-full ${colors.bg}`} style={{ width: `${left}%` }} />
+        </span>
+      ) : null}
+      <span className={cn("min-w-[2.25rem] whitespace-nowrap text-right tabular-nums text-foreground", low && colors?.text)}>
+        {value}
+        {low && hasReset ? <span className="text-muted-foreground"> · {reset!.split(" ")[0]}</span> : null}
       </span>
     </div>
   );
 }
 
-/** Homepage Section: every account with its full meters. */
+/** Homepage Section: a glance at every account; View all has the details. */
 function UsagiHomepageSection() {
   const { board, icons, loading, refreshing, error, refetch } = useUsagiBoard();
   const { values: settingsValues } = useSettings();
   const navigate = useBbNavigate();
   const accounts = board?.accounts ?? [];
+  const providerCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const { account } of accounts) counts.set(account.provider, (counts.get(account.provider) ?? 0) + 1);
+    return counts;
+  }, [accounts]);
 
   if (settingsValues?.showHomepageCard === false) return null;
 
   return (
-    <section aria-label="Usagi" className="@container rounded-lg border border-border bg-card p-2.5 shadow-2xs sm:p-3">
-      <header className="flex items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <RabbitIcon size={14} className="shrink-0 text-primary" />
-          <h2 className="truncate text-xs font-semibold text-foreground">Usagi</h2>
-        </div>
-        <div className="flex shrink-0 items-center gap-1">
-          <Button variant="ghost" size="icon" className="size-7 [&_svg]:size-3" onClick={refetch}
+    <section aria-label="Usagi" className="rounded-lg border border-border bg-card px-3 pb-3 pt-2 shadow-2xs">
+      <header className="flex items-center gap-1.5">
+        <RabbitIcon size={13} className="shrink-0 text-primary" />
+        <h2 className="text-xs font-semibold text-foreground">Usagi</h2>
+        <div className="ml-auto flex items-center">
+          <Button variant="ghost" size="icon" className="size-6 text-muted-foreground [&_svg]:size-3" onClick={refetch}
             disabled={refreshing} aria-label="Refresh usage">
             <Icon name="RotateCcw" className={cn("size-3", refreshing && "animate-spin")} />
           </Button>
-          <Button variant="outline" size="sm" className="h-7 px-2 text-[11px]" onClick={() => navigate.toPluginPanel("usage")}>
+          <Button variant="ghost" size="sm" className="h-6 px-1.5 text-[11px] font-normal text-muted-foreground hover:text-foreground"
+            onClick={() => navigate.toPluginPanel("usage")}>
             View all
           </Button>
         </div>
       </header>
 
       {loading && !board ? (
-        <div className="mt-1.5 grid grid-flow-col grid-rows-1 auto-cols-[minmax(11rem,1fr)] gap-1.5 overflow-hidden" aria-hidden>
-          {[0, 1, 2, 3, 4, 5].map((i) => <div key={i} className="h-10 animate-pulse rounded-md bg-muted/50" />)}
+        <div className="mt-2 grid grid-cols-[repeat(auto-fill,minmax(9.5rem,1fr))] gap-x-5 gap-y-3" aria-hidden>
+          {[0, 1, 2, 3].map((i) => <div key={i} className="h-12 animate-pulse rounded-md bg-muted/50" />)}
         </div>
       ) : accounts.length === 0 ? (
-        <p className="mt-2 text-xs text-muted-foreground">
+        <p className="mt-1.5 text-xs text-muted-foreground">
           {error ? "Usage could not be loaded. Check the Usagi plugin settings." : "No accounts reporting yet."}
         </p>
       ) : (
-        // A single compact row keeps the homepage section short; scroll sideways
-        // to reach accounts that do not fit in the available width.
-        <div className="mt-1.5 grid grid-flow-col grid-rows-1 auto-cols-[minmax(11rem,1fr)] gap-1.5 overflow-x-auto pb-1 [scrollbar-width:thin]">
+        <div className="mt-2 grid grid-cols-[repeat(auto-fill,minmax(9.5rem,1fr))] gap-x-5 gap-y-3">
           {accounts.map((item) => (
-            <MiniTile key={item.account.id} item={item} providers={board?.providers} icons={icons} />
+            <MiniTile key={item.account.id} item={item} providers={board?.providers} icons={icons}
+              showName={(providerCounts.get(item.account.provider) ?? 0) > 1} />
           ))}
         </div>
       )}
