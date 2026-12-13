@@ -1,21 +1,34 @@
 // Secret Guard: keep secrets out of chat history and out of the AI's context.
 //
-// - The composer swaps `##value##`, or anything gitleaks recognizes, for a
-//   🔒 pill (app.tsx). The value is stored encrypted here; the message keeps
-//   only the pill.
-// - At send time the pill becomes agent-only text explaining that the secret
-//   is unavailable to the agent.
+// - The composer swaps `||value||`, or anything gitleaks recognizes, for a
+//   spoiler pill (app.tsx). The value is stored encrypted here; the message
+//   keeps only the pill.
+// - At send time the pill becomes agent-only text naming the secret
+//   (`secret:<id>`) without its value.
+// - `bb secret-guard write-env NAME=secret:<id> --write-env .env` lets the
+//   agent put a secret the user already typed into a dotenv file. The value
+//   goes from this server straight to the file; the agent only sees metadata.
 // - Secrets belong to one thread. They are wiped when the thread is deleted.
-// - A message that still contains a raw `##...##` or a detected secret is
+// - A message that still contains a raw `||...||` or a detected secret is
 //   rejected before it reaches the thread.
 import { spawn } from "node:child_process";
 import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { defineRpcContract, type BbPluginApi } from "@get-bb/plugin-sdk";
+import {
+  PluginCliError,
+  cliCommand,
+  defineCli,
+  defineRpcContract,
+  experimental_BbHttpError,
+  experimental_resolveHostPath,
+  type BbPluginApi,
+  type PluginCliContext,
+} from "@get-bb/plugin-sdk";
 import { z } from "zod";
-import { PLUGIN_ID, PROVIDER_ID, RAW_SECRET_RE, pillLabel } from "./shared.js";
+import { ENV_NAME_RE, assertReconcilable, reconcileDotenv } from "./dotenv.js";
+import { PLUGIN_ID, PROVIDER_ID, findRawSecret, pillLabel, secretRef } from "./shared.js";
 
 const KV_PREFIX = "secret:";
 const PENDING_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -179,11 +192,19 @@ export default async function plugin(bb: BbPluginApi) {
     resolve: async (itemId) => {
       const id = stripProvider(itemId);
       const s = await load(id);
-      if (!s) throw new Error("A hidden secret in this message no longer exists. Delete its 🔒 pill and paste the secret again.");
+      if (!s) throw new Error("A hidden secret in this message no longer exists. Delete its pill and type the secret again.");
+      const ref = secretRef(s.id);
       return {
-        context:
-          `[Hidden secret. The value is stored securely and unavailable to the assistant. ` +
-          `For project credentials, use BB's secure secret request form to write them to an env file.]`,
+        context: [
+          `Hidden secret ${ref} (${s.length} characters, shown to you as bullets). The user already typed this value; ` +
+            `it is hidden from you on purpose. Do not ask the user for it again and do not use \`bb secret request\` for it.`,
+          `To save it to a dotenv file, run:`,
+          `  bb secret-guard write-env NAME=${ref} --write-env PATH`,
+          `Take NAME (for example OPENAI_API_KEY) and PATH (for example .env.local) from the user's message or the project's ` +
+            `conventions; a relative PATH resolves from your working directory. Several NAME=secret:<id> pairs can go in one command. ` +
+            `The command prints only metadata. To use the secret in a command, load it from that file in the same shell ` +
+            `(for example \`set -a; . ./.env.local; set +a; your-command\`). Never print, echo, cat, or log the value.`,
+        ].join("\n"),
       };
     },
   });
@@ -199,8 +220,8 @@ export default async function plugin(bb: BbPluginApi) {
 
   bb.experimental_hooks.on("message.dispatch", async (ctx) => {
     const text = ctx.input.text;
-    if (RAW_SECRET_RE.test(text)) {
-      return { action: "reject", message: "Secret Guard: this message has an unhidden ##...## secret, so it was not sent." };
+    if (findRawSecret(text)) {
+      return { action: "reject", message: "Secret Guard: this message has an unhidden ||...|| secret, so it was not sent." };
     }
     const found = await scan(text).catch(() => [] as Finding[]);
     if (found.length > 0) {
@@ -217,11 +238,134 @@ export default async function plugin(bb: BbPluginApi) {
         await save({ ...s, threadId: ctx.thread.id });
       }
       else if (s.threadId !== ctx.thread.id) {
-        return { action: "reject", message: "Secret Guard: a 🔒 secret in this message belongs to another thread. Paste it again here." };
+        return { action: "reject", message: "Secret Guard: a hidden secret in this message belongs to another thread. Type it again here." };
       }
     }
     return { action: "proceed" };
   });
+
+  // ---------- bb secret-guard write-env ----------
+
+  const fail = (message: string, code: string, hint?: string): never => {
+    throw new PluginCliError(message, { code, ...(hint ? { hint } : {}) });
+  };
+
+  type DotenvTarget = { hostId: string; path: string };
+  const readDotenv = async (target: DotenvTarget) => {
+    try {
+      const file = await bb.sdk.files.read(target);
+      if (file.contentEncoding !== "utf8") fail("The dotenv file is not UTF-8 text.", "invalid_dotenv");
+      return { content: file.content, sha256: file.sha256 as string | null };
+    } catch (error) {
+      if (error instanceof experimental_BbHttpError && error.status === 404) return { content: "", sha256: null };
+      throw error;
+    }
+  };
+
+  /** `NAME=secret:<id>` pairs → { NAME: value }, checking each secret belongs to the calling thread. */
+  const resolveAssignments = async (pairs: readonly string[], threadId: string) => {
+    const values: Record<string, string> = {};
+    for (const pair of pairs) {
+      const eq = pair.indexOf("=");
+      const name = eq > 0 ? pair.slice(0, eq).trim() : "";
+      const ref = eq > 0 ? pair.slice(eq + 1).trim() : "";
+      if (!ENV_NAME_RE.test(name) || !ref) {
+        fail(`Expected NAME=secret:<id>, got "${pair.slice(0, 80)}".`, "invalid_assignment",
+          "Write each pair as OPENAI_API_KEY=secret:ab12cd, using the id from the hidden secret's context.");
+      }
+      if (name in values) fail(`${name} is assigned twice.`, "duplicate_variable_name");
+      const id = stripProvider(ref.replace(/^@/, ""));
+      const s = /^[a-z0-9]{6}$/.test(id) ? await load(id) : null;
+      if (!s) fail(`${ref} is not a hidden secret.`, "unknown_secret", "Use the secret:<id> named in the hidden secret's context.");
+      if (s!.threadId !== threadId) {
+        fail(`${ref} belongs to another thread.`, "foreign_secret", "Ask the user to type the secret again in this thread.");
+      }
+      const value = decrypt(s!);
+      if (/[\r\n\0]/.test(value)) fail(`${ref} spans several lines, so it can't go in a dotenv file.`, "invalid_secret_value");
+      values[name] = value;
+    }
+    return values;
+  };
+
+  const writeEnv = async (pairs: readonly string[], file: string, ctx: PluginCliContext) => {
+    if (!ctx.threadId) fail("bb secret-guard write-env must run from a bb thread.", "missing_thread");
+    if (!ctx.cwd) fail("bb secret-guard write-env needs the invoking working directory.", "missing_cwd");
+    const values = await resolveAssignments(pairs, ctx.threadId!);
+    const names = Object.keys(values);
+
+    const thread = (await bb.sdk.threads.get({ threadId: ctx.threadId!, include: "host" })) as {
+      host?: { id: string } | null;
+    };
+    const hostId = thread.host?.id ?? fail("This thread has no live host to write to.", "missing_host");
+    const path = experimental_resolveHostPath({ rootPath: ctx.cwd!, path: file.trim() }) ?? fail("Invalid --write-env path.", "invalid_write_env");
+    const target = { hostId, path };
+
+    let snapshot = await readDotenv(target);
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      let next;
+      try {
+        next = reconcileDotenv(snapshot.content, values);
+      } catch (error) {
+        fail(error instanceof Error ? error.message : String(error), "dotenv_unreconcilable");
+      }
+      const { outcome } = (await bb.sdk.files.write({
+        ...target,
+        content: next!.content,
+        contentEncoding: "utf8",
+        createParents: true,
+        expectedSha256: snapshot.sha256,
+        mode: 0o600,
+      })) as { outcome: "written" | "conflict" };
+      if (outcome === "written") {
+        const { added, updated, unchanged } = next!;
+        return { exitCode: 0, stdout: `${JSON.stringify({ path, names, added, updated, unchanged })}\n` };
+      }
+      snapshot = await readDotenv(target);
+      try {
+        assertReconcilable(snapshot.content, names);
+      } catch (error) {
+        fail(error instanceof Error ? error.message : String(error), "dotenv_unreconcilable");
+      }
+    }
+    return fail("The dotenv file changed twice while it was being written; nothing was written.", "dotenv_write_conflict",
+      "Run the same command again.");
+  };
+
+  bb.cli.register(
+    defineCli({
+      name: "secret-guard",
+      summary: "Use secrets the user hid in chat with ||secret|| without seeing them.",
+      description:
+        "Each hidden secret appears to the agent as secret:<id>. Values never reach argv, stdout, or the agent.",
+      commands: {
+        "write-env": cliCommand({
+          summary: "Write hidden secrets to a dotenv file.",
+          description:
+            "Updates NAME= lines in place or appends them, keeping the rest of the file. The file is written with mode 0600. " +
+            "A relative --write-env path resolves from the working directory. Prints {path,names,added,updated,unchanged}.",
+          positionals: [
+            {
+              name: "assignment",
+              description: "NAME=secret:<id>, one per variable (NAME: letters, digits, underscores; not starting with a digit)",
+              required: true,
+              variadic: true,
+            },
+          ],
+          options: {
+            "write-env": {
+              type: "string",
+              required: true,
+              placeholder: "PATH",
+              aliases: ["env-file", "dotenv", "file"],
+              description: "Dotenv file to write, for example .env.local",
+            },
+            json: { type: "boolean", description: "Report failures as a JSON envelope on stdout; success is always JSON" },
+          },
+          run: ({ positionals, options }, ctx) => writeEnv(positionals.assignment, options["write-env"], ctx),
+        }),
+      },
+    }),
+  );
 
   bb.events.on("thread.deleted", async ({ thread }) => {
     for (const s of await all()) if (s.threadId === thread.id) await kv.delete(KV_PREFIX + s.id);

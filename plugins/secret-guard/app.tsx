@@ -2,14 +2,14 @@
 //
 // An invisible composer banner watches the draft and swaps secrets for
 // spoiler pills:
-// - `##value##` is hidden at once;
+// - `||value||` is hidden at once, like a Discord or Reddit spoiler;
 // - anything gitleaks recognizes is hidden after a short pause.
 // The value goes to the server (stored encrypted); the draft keeps only the pill.
 // A content script styles these pills as spoilers everywhere in the app.
 import { useEffect, useRef } from "react";
 import { definePluginApp, useComposer, useRpc } from "@get-bb/plugin-sdk/app";
 import type { rpcContract } from "./server";
-import { PLUGIN_ID, PROVIDER_ID, RAW_SECRET_RE, markerValue } from "./shared";
+import { PLUGIN_ID, PROVIDER_ID, findRawSecret } from "./shared";
 
 const SCAN_DELAY_MS = 500;
 /** Skip gitleaks unless the draft has a token-like run of 16+ characters. */
@@ -60,14 +60,14 @@ function SecretWatcher() {
     return insertPill(composer, raw, id, label);
   };
 
-  // `##value##`: hide immediately.
+  // `||value||`: hide immediately.
   useEffect(() => {
-    const match = RAW_SECRET_RE.exec(text);
+    const match = findRawSecret(text);
     if (!match || busy.current) return;
     busy.current = true;
-    hide(match[0], markerValue(match))
+    hide(match.raw, match.value)
       .catch(() => {
-        // The server still refuses to send a raw ##...## secret.
+        // The server still refuses to send a raw ||...|| secret.
       })
       .finally(() => {
         busy.current = false;
@@ -98,38 +98,60 @@ function SecretWatcher() {
 
 // ---------- spoilers ----------
 //
-// Every secret pill shows a fixed four-bullet mask. Clicking it fetches the
-// real value from the server and shows it in place; clicking again hides it.
-// The value only ever lives in the page, never in the message.
+// Pills read like a Reddit or Discord spoiler: a solid block, as wide as the
+// secret, sitting in the line of text. Clicking it fetches the value from the
+// server and shows it in place, where it stays and can be selected and
+// copied. The value only ever lives in the page, never in the message.
 
 let revealClient: ReturnType<typeof useRpc<typeof rpcContract>> | null = null;
 
 const PILL = `[data-prompt-mention-resource*='"pluginId":"${PLUGIN_ID}"']`;
+const VALUE = "data-secret-guard-value";
+const MONO = "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
 const SPOILER_CSS = `
 ${PILL} {
-  background: color-mix(in oklab, currentColor 8%, transparent) !important;
-  border-color: color-mix(in oklab, currentColor 18%, transparent) !important;
+  display: inline !important;
+  max-width: none !important;
+  margin: 0 !important;
+  padding: 0 2px !important;
+  border: 0 !important;
   border-radius: 3px !important;
-  padding: 0 6px !important;
-  cursor: pointer;
-  transition: background-color 120ms ease;
+  background: color-mix(in oklab, currentColor 78%, transparent) !important;
+  font-family: ${MONO} !important;
+  font-size: 0.9em !important;
+  font-weight: inherit !important;
+  line-height: inherit !important;
+  vertical-align: baseline !important;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+  cursor: pointer !important;
+  transition: background-color 150ms ease;
 }
-${PILL}:hover { background: color-mix(in oklab, currentColor 45%, transparent) !important; }
-${PILL} svg { display: none !important; }
-${PILL} .truncate,
-${PILL}[data-secret-revealed]::after {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 0.92em;
-  letter-spacing: 0;
-  white-space: pre;
+${PILL}:hover { background: color-mix(in oklab, currentColor 62%, transparent) !important; }
+${PILL} > svg { display: none !important; }
+${PILL} .truncate {
+  display: inline !important;
+  overflow: visible !important;
+  white-space: normal !important;
+  overflow-wrap: anywhere;
+  color: transparent !important;
+  user-select: none;
+  -webkit-user-select: none;
 }
-${PILL} .truncate { color: currentColor !important; user-select: none; }
+${PILL}[data-secret-loading] { animation: secret-guard-pulse 900ms ease-in-out infinite alternate; }
+@keyframes secret-guard-pulse { to { opacity: 0.55; } }
 ${PILL}[data-secret-revealed] {
-  background: color-mix(in oklab, currentColor 10%, transparent) !important;
-  cursor: text;
+  background: color-mix(in oklab, currentColor 9%, transparent) !important;
+  cursor: text !important;
 }
-${PILL}[data-secret-revealed] .truncate { display: none; }
-${PILL}[data-secret-revealed]::after { content: attr(data-secret-value); user-select: text; }
+${PILL}[data-secret-revealed] .truncate { display: none !important; }
+${PILL} [${VALUE}] {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text !important;
+  -webkit-user-select: text !important;
+}
+${PILL} [${VALUE}][data-missing] { font-style: italic; opacity: 0.7; }
 `;
 
 function secretIdOf(pill: Element): string | null {
@@ -142,17 +164,27 @@ function secretIdOf(pill: Element): string | null {
   }
 }
 
-async function toggleSpoiler(pill: HTMLElement) {
-  if (pill.hasAttribute("data-secret-revealed")) {
-    pill.removeAttribute("data-secret-revealed");
-    pill.removeAttribute("data-secret-value");
-    return;
-  }
+async function reveal(pill: HTMLElement) {
+  if (pill.hasAttribute("data-secret-revealed") || pill.hasAttribute("data-secret-loading")) return;
   const id = secretIdOf(pill);
   if (!id || !revealClient) return;
-  const { value } = await revealClient.call("secret_reveal", { id });
-  pill.setAttribute("data-secret-value", value ?? "(secret no longer exists)");
-  pill.setAttribute("data-secret-revealed", "");
+  pill.setAttribute("data-secret-loading", "");
+  try {
+    const { value } = await revealClient.call("secret_reveal", { id });
+    const span = document.createElement("span");
+    span.setAttribute(VALUE, "");
+    if (value === null) span.setAttribute("data-missing", "");
+    span.textContent = value ?? "secret no longer exists";
+    pill.append(span);
+    pill.setAttribute("data-secret-revealed", "");
+  } finally {
+    pill.removeAttribute("data-secret-loading");
+  }
+}
+
+function hideAll() {
+  document.querySelectorAll(`${PILL} [${VALUE}]`).forEach((span) => span.remove());
+  document.querySelectorAll(`${PILL}[data-secret-revealed]`).forEach((pill) => pill.removeAttribute("data-secret-revealed"));
 }
 
 export default definePluginApp((app) => {
@@ -168,22 +200,23 @@ export default definePluginApp((app) => {
       style.textContent = SPOILER_CSS;
       document.head.append(style);
 
+      // Like a Reddit spoiler: the first click reveals, and a revealed
+      // spoiler is plain selectable text from then on. Pills never pass the
+      // click on to the host.
       const onClick = (event: MouseEvent) => {
         const pill = (event.target as Element | null)?.closest?.(PILL);
         if (!(pill instanceof HTMLElement)) return;
-        event.preventDefault();
         event.stopPropagation();
-        void toggleSpoiler(pill).catch(() => undefined);
+        if (pill.hasAttribute("data-secret-revealed")) return;
+        event.preventDefault();
+        void reveal(pill).catch(() => undefined);
       };
       document.addEventListener("click", onClick, true);
 
       return () => {
         document.removeEventListener("click", onClick, true);
         style.remove();
-        document.querySelectorAll(`${PILL}[data-secret-revealed]`).forEach((pill) => {
-          pill.removeAttribute("data-secret-revealed");
-          pill.removeAttribute("data-secret-value");
-        });
+        hideAll();
       };
     },
   });
