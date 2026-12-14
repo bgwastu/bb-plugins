@@ -9,16 +9,18 @@ import {
 export function UsageHighlights({
   usage,
   compact = false,
+  inline = false,
 }: {
   usage: UsagiUsage | null | undefined;
   compact?: boolean;
+  inline?: boolean;
 }) {
   const period = usage?.planPeriod;
   const resets = usage?.savedResets;
   if (!period && (!resets || resets.available <= 0)) return null;
 
   return (
-    <div className={`mt-1 flex flex-wrap items-center gap-1 ${compact ? "text-[9px]" : "text-[10px]"}`}>
+    <div className={`${inline ? "" : "mt-1"} flex flex-nowrap items-center gap-1 ${compact ? "text-[9px]" : "text-[10px]"}`}>
       {period ? (
         <span
           className="rounded border border-border/70 bg-muted/40 px-1 py-0.5 text-muted-foreground"
@@ -33,8 +35,7 @@ export function UsageHighlights({
           title={describeSavedResets(resets)}
           aria-label={describeSavedResets(resets)}
         >
-          <span>↻ {resets.available} saved</span>
-          {resets.usableNow != null ? <span>{resets.usableNow} ready</span> : null}
+          <span>{resets.available} reset{resets.available === 1 ? "" : "s"}</span>
           {resets.nextExpiresAt != null ? (
             <span>exp {formatShortDate(resets.nextExpiresAt)}</span>
           ) : null}

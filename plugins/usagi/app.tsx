@@ -320,14 +320,14 @@ function MiniTile({ item, providers, icons, showName }: {
   const details = [label, account.name, usage?.plan].filter(Boolean).join(" — ");
   return (
     <div className="min-w-0 space-y-1">
-      <div className="flex min-w-0 items-center gap-1.5" title={details}>
+      <div className="flex min-w-0 flex-wrap items-center gap-1.5" title={details}>
         <ProviderIcon provider={account.provider} size={12} svg={icons[account.provider]} />
         <span className="truncate text-[11px] font-medium text-foreground">{label}</span>
         {showName ? (
           <span className="min-w-0 truncate text-[11px] text-muted-foreground">{account.name.split("@")[0]}</span>
         ) : null}
+        <UsageHighlights usage={usage} compact inline />
       </div>
-      <UsageHighlights usage={usage} compact />
       {failed ? (
         <p className="truncate text-[11px] text-rose-500" title={usage?.error}>Sign in again</p>
       ) : meters.length === 0 ? (

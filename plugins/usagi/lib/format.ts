@@ -33,15 +33,13 @@ export function formatPlanPeriod(period: {
 
 export function describeSavedResets(resets: {
   available: number;
-  usableNow?: number;
   nextExpiresAt?: number;
 }): string {
-  const count = `${resets.available} saved reset${resets.available === 1 ? "" : "s"}`;
-  const usable = resets.usableNow == null ? "" : `${resets.usableNow} usable now`;
+  const count = `${resets.available} reset${resets.available === 1 ? "" : "s"}`;
   const expiry = resets.nextExpiresAt == null
     ? ""
-    : `next expires ${formatShortDate(resets.nextExpiresAt)}`;
-  return [count, usable, expiry].filter(Boolean).join("; ");
+    : `exp ${formatShortDate(resets.nextExpiresAt)}`;
+  return [count, expiry].filter(Boolean).join(" ");
 }
 
 export function clampPercent(value: number): number {
