@@ -168,7 +168,6 @@ export const credentialsSchema = z.object({
 export type Credentials = z.infer<typeof credentialsSchema>;
 
 const empty = z.object({});
-const restartResultSchema = z.object({ restarted: z.boolean(), deferred: z.boolean() });
 
 export const contract = defineRpcContract({
   snapshot: {
@@ -192,8 +191,8 @@ export const contract = defineRpcContract({
   },
 
   server_enabled: {
-    input: z.object({ id: z.string(), enabled: z.boolean(), threadId: z.string().optional() }),
-    output: z.object({ application: restartResultSchema.optional() }),
+    input: z.object({ id: z.string(), enabled: z.boolean() }),
+    output: empty,
   },
 
   server_connect: {
@@ -256,16 +255,6 @@ export const contract = defineRpcContract({
   calls: {
     input: z.object({ serverId: z.string(), limit: z.number().int().min(1).max(200) }),
     output: z.object({ calls: z.array(callSchema) }),
-  },
-
-  /**
-   * Stops the thread so its next message starts a session with the current
-   * switches. `interrupt` does it now even mid-turn; otherwise the stop waits
-   * for the turn to end.
-   */
-  restart_thread: {
-    input: z.object({ threadId: z.string(), interrupt: z.boolean() }),
-    output: restartResultSchema,
   },
 });
 

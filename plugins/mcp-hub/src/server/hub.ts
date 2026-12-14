@@ -3,7 +3,6 @@
 // No transport, no RPC, no UI. server.ts builds it, rpc.ts and cli.ts call it,
 // and the background service drives it. That keeps the three surfaces from
 // each growing their own version of "add a server".
-import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { slugify, uniqueId } from "../mcp/naming.js";
 import type { ServerSecrets } from "../storage/secrets.js";
 import type { SecretStore } from "../storage/secrets.js";
@@ -17,68 +16,10 @@ import { resolveSelection } from "./selection.js";
 import { describeGrant, forgetTokens, hasTokens, storedRedirectUri } from "../mcp/oauth.js";
 import { checkToolSchema } from "./tools.js";
 
-export interface Restarter {
-  apply(threadId: string, interrupt: boolean): Promise<{ restarted: boolean; deferred: boolean }>;
-}
-
-export function createRestarter(bb: BbPluginApi): Restarter {
-  const waiting = new Set<string>();
-  const applying = new Map<string, ReturnType<Restarter["apply"]>>();
-
-  function apply(threadId: string, interrupt: boolean): ReturnType<Restarter["apply"]> {
-    const current = applying.get(threadId);
-    if (current) {
-      return interrupt
-        ? current.then((result) => result.deferred ? apply(threadId, true) : result)
-        : current;
-    }
-    // Arm before reading status so a turn that finishes during the read can
-    // trigger a recheck even if the returned status still says it is busy.
-    if (!interrupt) waiting.add(threadId);
-    const result = Promise.resolve().then(async () => {
-      try {
-        if (!interrupt) {
-          const { status } = await bb.sdk.threads.get({ threadId });
-          if (status !== "idle" && status !== "error") {
-            return { restarted: false, deferred: true };
-          }
-        }
-        waiting.delete(threadId);
-        const stopped = await bb.sdk.threads.stop({ threadId });
-        return { restarted: stopped.progress === "complete", deferred: false };
-      } catch {
-        waiting.delete(threadId);
-        return { restarted: false, deferred: false };
-      }
-    }).finally(() => applying.delete(threadId));
-    applying.set(threadId, result);
-    return result;
-  }
-
-  function settled({ thread }: { thread: { id: string } }): void {
-    const threadId = thread.id;
-    if (!waiting.has(threadId)) return;
-    void Promise.resolve(applying.get(threadId)).then(async () => {
-      if (!waiting.has(threadId)) return;
-      const result = await apply(threadId, false);
-      if (!result.restarted && !result.deferred) {
-        bb.log.warn(`Could not apply the MCP tool changes to thread "${threadId}".`);
-      }
-    });
-  }
-
-  bb.events.on("thread.idle", settled);
-  bb.events.on("thread.failed", settled);
-  bb.events.on("thread.deleted", ({ thread }) => { waiting.delete(thread.id); });
-  bb.events.on("thread.archived", ({ thread }) => { waiting.delete(thread.id); });
-  return { apply };
-}
-
 export interface HubDeps {
   store: Store;
   secrets: SecretStore;
   connections: ConnectionManager;
-  restarter: Restarter;
   /** Every name this plugin registered with BB, for selection filtering. */
   registered(): ReadonlySet<string>;
   /** Registers cached tools that are not registered yet; returns new names. */
@@ -95,7 +36,7 @@ export interface Hub {
   createServer(input: ServerInput, origin?: string): Promise<{ id: string; authorizationUrl: string | null; error: string | null }>;
   updateServer(input: ServerInput, origin?: string): Promise<{ id: string; authorizationUrl: string | null; error: string | null }>;
   removeServer(id: string): Promise<void>;
-  setServerEnabled(id: string, enabled: boolean, waitForRefresh?: boolean): Promise<void>;
+  setServerEnabled(id: string, enabled: boolean): Promise<void>;
   sync(server: ServerRecord, origin?: string, fromNotification?: boolean): Promise<SyncResult>;
   syncById(id: string, origin?: string): Promise<SyncResult>;
   syncAll(origin?: string): Promise<{ servers: number; tools: number; failed: number }>;
@@ -113,8 +54,7 @@ export interface Hub {
   setToolEnabled(names: string[], enabled: boolean): number;
   runTool(request: { serverId: string; tool: string; arguments: unknown; threadId?: string }): Promise<ExecuteOutcome>;
   calls(serverId: string, limit: number): ReturnType<Store["listCalls"]>;
-  /** Stops a thread so its next message builds a session from the current switches. */
-  restartThread(threadId: string, interrupt: boolean): Promise<{ restarted: boolean; deferred: boolean }>;
+  discovering(): boolean;
   dispose(): void;
 }
 
@@ -125,8 +65,8 @@ function cleanArgs(args: string[] | undefined): string[] {
   return (args ?? []).map((arg) => arg.trim()).filter((arg) => arg.length > 0);
 }
 
-export function createHub(bb: BbPluginApi, deps: HubDeps): Hub {
-  const { store, secrets, connections, restarter } = deps;
+export function createHub(deps: HubDeps): Hub {
+  const { store, secrets, connections } = deps;
   const refreshes = new Map<string, {
     controller: AbortController;
     current: Promise<SyncResult>;
@@ -402,7 +342,7 @@ export function createHub(bb: BbPluginApi, deps: HubDeps): Hub {
       deps.publish();
     },
 
-    async setServerEnabled(id, enabled, waitForRefresh) {
+    async setServerEnabled(id, enabled) {
       const server = store.getServer(id);
       if (!server) throw new Error("That server no longer exists.");
       if (server.enabled === enabled) return;
@@ -413,10 +353,9 @@ export function createHub(bb: BbPluginApi, deps: HubDeps): Hub {
       }
       deps.publish();
       if (enabled) {
-        const refreshed = refresh(id).catch((error: unknown) => {
+        void refresh(id).catch((error: unknown) => {
           deps.log.warn(`Could not refresh "${server.name}": ${String(error)}`);
         });
-        if (waitForRefresh) await refreshed;
       }
     },
 
@@ -541,9 +480,12 @@ export function createHub(bb: BbPluginApi, deps: HubDeps): Hub {
     async runTool(request) {
       const server = store.getServer(request.serverId);
       if (!server) throw new Error("That server no longer exists.");
-      const tool = store
-        .listTools(server.id)
-        .find((candidate) => candidate.name === request.tool || candidate.upstreamName === request.tool);
+      // The agent uses the exact registered name. Only the CLI also accepts
+      // an upstream name, which may itself look like another registered name.
+      const registered = store.getTool(request.tool);
+      const tool = registered?.serverId === server.id
+        ? registered
+        : store.listTools(server.id).find((candidate) => candidate.upstreamName === request.tool);
       if (!tool) throw new Error(`"${request.tool}" is not a tool on "${server.name}".`);
       if (tool.missing) throw new Error(`"${request.tool}" is no longer available on "${server.name}".`);
       if (!tool.enabled) throw new Error(`"${request.tool}" is turned off in the MCP settings.`);
@@ -579,11 +521,7 @@ export function createHub(bb: BbPluginApi, deps: HubDeps): Hub {
       return store.listCalls(serverId, limit);
     },
 
-    async restartThread(threadId, interrupt) {
-      // A switch that was just turned on is still listing its tools; stopping now would build the next session without them.
-      await Promise.allSettled([...refreshes.values()].map((entry) => entry.current));
-      return restarter.apply(threadId, interrupt);
-    },
+    discovering: () => refreshes.size > 0,
     dispose() {
       disposed = true;
       for (const id of refreshes.keys()) invalidate(id);

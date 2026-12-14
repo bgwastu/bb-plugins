@@ -11,17 +11,18 @@ import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { MCP_CHANGED } from "./contract.js";
 import { createConnectionManager } from "./src/mcp/connection.js";
 import { createStdioSupervisor, loginShellPath } from "./src/mcp/stdio.js";
-import { normaliseSchema } from "./src/mcp/validate.js";
 import { importLegacy } from "./src/storage/legacy.js";
 import { MCP_MIGRATIONS } from "./src/storage/schema.js";
 import { createSecretStore, secretsPathFor } from "./src/storage/secrets.js";
 import { createStore } from "./src/storage/store.js";
 import { registerCli } from "./src/server/cli.js";
-import { createHub, createRestarter, type Hub, type Restarter } from "./src/server/hub.js";
+import { createHub, type Hub } from "./src/server/hub.js";
 import { quietLogger } from "./src/server/log.js";
 import { registerProviderEnv } from "./src/server/provider-env.js";
 import { registerRpc } from "./src/server/rpc.js";
-import { resolveSelection, TOOL_LIMIT } from "./src/server/selection.js";
+import { resolveCatalog, type AgentCatalog } from "./src/server/selection.js";
+import { registerSessions } from "./src/server/sessions.js";
+import { registerThreadMcp, usesThreadMcp } from "./src/server/thread-mcp.js";
 import { registerServices } from "./src/server/services.js";
 import { createToolSurfaces } from "./src/server/tools.js";
 
@@ -109,13 +110,10 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
     log,
   });
 
-  const restarter: Restarter = createRestarter(bb);
-
-  hub = createHub(bb, {
+  hub = createHub({
     store,
     secrets,
     connections,
-    restarter,
     registered: () => surfaces.names(),
     registerTools: () => surfaces.register(),
     toolProblem: (name) => surfaces.problem(name),
@@ -123,8 +121,21 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
     log,
   });
   const readyHub = hub;
+  let cached: AgentCatalog | undefined;
+  const catalog = () => cached ??= resolveCatalog(store, connections, surfaces);
+  const threadMcp = await registerThreadMcp(bb, readyHub, catalog);
+  const sessions = registerSessions(bb, {
+    catalog,
+    discovering: () => pendingSyncs.size > 0 || readyHub.discovering(),
+    ...threadMcp,
+    log,
+  });
+
   function publish(): void {
+    cached = undefined;
     try {
+      threadMcp.notify();
+      sessions.changed();
       bb.realtime.publish(MCP_CHANGED, null);
       reportStatus();
     } catch {
@@ -136,38 +147,14 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
   const registeredNow = surfaces.register();
   if (registeredNow.length > 0) log.info(`Registered ${registeredNow.length} MCP tool(s).`);
 
-  bb.agents.configure(() => {
+  bb.agents.configure((context) => {
     try {
-      const selection = resolveSelection(store, connections, surfaces.names(), surfaces.problem);
-
-      const notes: string[] = [];
-      if (selection.truncated) {
-        notes.push(
-          `${selection.offered} MCP tools are available but a session carries at most ${TOOL_LIMIT}; `
-            + `only ${TOOL_LIMIT} are offered here. Turn some off in the MCP button next to the message box.`,
-        );
-      }
-      const broken = store
-        .listServers()
-        .filter((server) => server.enabled && connections.status(server.id).state === "needs-auth");
-      if (broken.length > 0) {
-        notes.push(
-          `These MCP servers need a sign-in before their tools can be offered to a session: ${broken
-            .map((server) => server.name)
-            .join(", ")}.`,
-        );
-      }
-
+      const { tools, instructions, revision } = catalog();
+      sessions.configured(context.thread.id, revision);
       return {
-        // The schema travels with the selection, so a tool whose server changed
-        // its arguments after registration is advertised correctly to the next
-        // session instead of waiting for a plugin reload.
-        tools: selection.tools.map(({ tool }) => ({
-          name: tool.name,
-          parameters: normaliseSchema(tool.inputSchema),
-        })),
+        tools: usesThreadMcp(context) ? [] : tools.map(({ name, inputSchema }) => ({ name, parameters: inputSchema })),
         skills: ["mcp-hub"],
-        ...(notes.length > 0 ? { instructions: notes.join("\n\n") } : {}),
+        ...(instructions ? { instructions } : {}),
       };
     } catch (error) {
       // A selection this plugin cannot compute must not take the thread's

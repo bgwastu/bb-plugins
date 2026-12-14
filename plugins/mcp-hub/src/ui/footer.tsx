@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { experimental_Icon as Icon, useBbNavigate, useComposer } from "@get-bb/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -35,10 +35,8 @@ export function McpComposerPopup() {
   const rpc = useApi();
   const { snapshot, error, loading, refresh } = useSnapshot();
   const [pending, setPending] = useState<string[]>([]);
-  const [message, setMessage] = useState("");
   const [failure, setFailure] = useState("");
   const servers = snapshot?.servers ?? [];
-  const threadId = composer.scope.kind === "thread" ? composer.scope.threadId : null;
   const connect = useConnect(rpc, () => void refresh());
 
   function manage(subPath?: string): void {
@@ -46,28 +44,12 @@ export function McpComposerPopup() {
     navigate.toPluginPanel("mcp-hub", subPath ? { subPath } : undefined);
   }
 
-  // Restarting a thread while the popup is open dismisses it, so the restart waits until the popup closes.
-  // The ref keeps the cleanup on unmount only; an effect keyed on `rpc` would fire on any identity change.
-  const changed = useRef(false);
-  const restart = useRef<() => void>(() => undefined);
-  restart.current = () => {
-    if (!changed.current || !threadId) return;
-    changed.current = false;
-    void rpc.restartThread({ threadId, interrupt: false }).catch(() => undefined);
-  };
-  useEffect(() => () => restart.current(), []);
-
   async function toggle(id: string, enabled: boolean): Promise<void> {
     if (pending.includes(id)) return;
     setPending((ids) => [...ids, id]);
     setFailure("");
-    setMessage("");
     try {
       await rpc.serverEnabled({ id, enabled });
-      if (threadId) {
-        changed.current = true;
-        setMessage("Applies on the next message.");
-      }
     } catch (caught) {
       setFailure(errorText(caught));
     } finally {
@@ -113,10 +95,8 @@ export function McpComposerPopup() {
         })}
       </div>
       <footer className="shrink-0 border-t p-1">
-        {(connect.notice && !connect.notice.error ? connect.notice.text : message) && (
-          <p role="status" className="px-2 py-0.5 text-xs text-muted-foreground">
-            {connect.notice && !connect.notice.error ? connect.notice.text : message}
-          </p>
+        {connect.notice && !connect.notice.error && (
+          <p role="status" className="px-2 py-0.5 text-xs text-muted-foreground">{connect.notice.text}</p>
         )}
         {(connect.notice?.error || failure || error) && (
           <p role="alert" className="break-words px-2 py-0.5 text-xs text-destructive">

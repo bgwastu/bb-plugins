@@ -15,11 +15,7 @@ export function registerRpc(bb: BbPluginApi, hub: Hub, noteOrigin: (origin?: str
     server_create: (input) => hub.createServer(input, input.origin),
     server_update: (input) => hub.updateServer(input, input.origin),
     server_remove: (input) => hub.removeServer(input.id).then(() => ({})),
-    server_enabled: async (input) => {
-      await hub.setServerEnabled(input.id, input.enabled, input.threadId !== undefined);
-      if (!input.threadId) return {};
-      return { application: await hub.restartThread(input.threadId, false) };
-    },
+    server_enabled: (input) => hub.setServerEnabled(input.id, input.enabled).then(() => ({})),
 
     server_connect: async (input) => {
       noteOrigin(input.origin);
@@ -58,7 +54,5 @@ export function registerRpc(bb: BbPluginApi, hub: Hub, noteOrigin: (origin?: str
     },
 
     calls: (input) => ({ calls: hub.calls(input.serverId, input.limit) }),
-
-    restart_thread: (input) => hub.restartThread(input.threadId, input.interrupt),
   });
 }

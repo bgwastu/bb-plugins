@@ -214,4 +214,11 @@ export const MCP_MIGRATIONS: string[] = [
   `
   CREATE INDEX hub_calls_server_idx ON hub_calls (server_id, id);
   `,
+  // Shorter names: a tool that already starts with its server's name no longer
+  // carries it twice (composio_COMPOSIO_SEARCH_TOOLS -> COMPOSIO_SEARCH_TOOLS).
+  `
+  UPDATE OR IGNORE hub_tools SET name = upstream_name
+  WHERE name = server_id || '_' || upstream_name
+    AND instr(lower(replace(upstream_name, '-', '_')), lower(replace(server_id, '-', '_')) || '_') = 1;
+  `,
 ];

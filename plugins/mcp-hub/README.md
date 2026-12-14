@@ -3,10 +3,14 @@
 Connect MCP servers to BB - local stdio processes and remote endpoints, on
 OAuth, a bearer token or custom headers - and use their tools in every thread.
 
-Every MCP tool is registered as an ordinary BB agent tool under the name
-`<server>_<tool>`. There is no `mcp_call` front door: the model sees
-`linear_create_issue`, calls it like any other tool, and the result comes back
-in the same shape a native tool returns.
+Every MCP tool is offered to agents under the name `<server>_<tool>`, or under
+its own name when that already starts with the server's
+(`COMPOSIO_SEARCH_TOOLS`). There is no `mcp_call` front door: the model sees `linear_create_issue`, calls it like
+any other tool, and the result comes back in the same shape a native tool
+returns. Codex and Claude Code get the tools from an MCP server named `hub` that
+the plugin hosts, so they carry that prefix there
+(`mcp__hub__linear_create_issue`). Other providers get ordinary BB agent
+tools.
 
 ## Two surfaces
 
@@ -38,8 +42,8 @@ press **Show**; **Copy** works without revealing the value.
 
 A server is on or off for everyone. There is no per-thread or per-project
 selection to reconcile: the switch in the popup and the switch on the page
-write the same row, and the next session a thread builds uses whatever is on
-then. Within a server, individual tools have the same kind of switch.
+write the same row. Within a server, individual tools have the same kind of
+switch.
 
 New tools arrive **on**. The provider cap is 256 tools per session; past it the
 selection is clamped and the page says so.
@@ -52,14 +56,37 @@ provider token accounting: tokenizers and request formatting vary, and it does
 not include prompts, conversation history, other MCP sources or tool results.
 The total follows the active server/tool switches and the 256-tool cap.
 
-Turning something **off** blocks calls immediately, including from sessions
-that already received the tool. New sessions receive tools from enabled
-servers after BB has connected and read their catalogs. Cached tools remain
-visible in settings during a connection failure. The composer applies its
-switch changes to the current thread automatically. BB releases the session
-after any active turn finishes, so the next message uses the updated tools.
-Releasing a session also stops work that the agent left running in it, such
-as background shells or subagents.
+Agents receive tools from enabled servers after BB has connected and read
+their catalogs. Cached tools remain visible in settings during a connection
+failure.
+
+## When a change reaches a running thread
+
+Turning something **off** blocks calls immediately, in every session. What the
+agent *sees* depends on whether it reads an MCP tool list again:
+
+- **Claude Code** does, including in the middle of a turn.
+- **Codex** does once its `mcp_tool_list_changed` feature is on. It is still
+  marked as under development, and off by default. Run this on each machine
+  that runs Codex; threads started afterwards use it:
+
+  ```sh
+  codex features enable mcp_tool_list_changed
+  ```
+
+- **Codex without that feature, and other providers,** have their session
+  released when you send the next message, after any active turn and
+  background agents finish. Releasing a session also stops work that the agent
+  left running in it, such as background shells.
+
+A Codex thread also keeps any BB tools it was created with by an earlier
+version of this plugin, and the ones whose name has since changed no longer
+run. Start a new thread to drop them.
+
+Codex and Claude Code treat these as MCP tools under their own permission
+rules. With full access nothing changes. In stricter modes a call may need your
+approval, or be refused where BB cannot ask. Codex does not ask for tools the
+server marks read-only.
 
 ## Errors are answers, not dead connections
 
@@ -99,10 +126,11 @@ service at load, never on the plugin load path. State is `idle`, `connecting`,
   connection before reading the list.
 - **`tools/list_changed`** queues a refresh for that server. BB keeps the last
   successful tool list and reports the failure when a refresh fails.
-- **A plugin reload is not needed for a selection change.** A changed schema is
-  advertised to the next session through the selection's `parameters` override;
-  only a changed *description* waits for the next reload, and nothing breaks
-  meanwhile.
+- **A plugin reload is not needed for a selection change.** The `hub`
+  server reads the current selection on every request and tells connected
+  agents when it changes. For other providers, a changed schema is advertised
+  through the selection's `parameters` override; only a changed *description*
+  waits for the next reload, and nothing breaks meanwhile.
 
 ## Signing in
 
@@ -128,7 +156,8 @@ The code is then exchanged over the panel's authenticated `oauth_resolve` /
 
 ## Provider MCP controls
 
-BB-launched agents get MCP Hub tools directly. The Claude Code connector switch
+BB-launched agents get MCP Hub tools directly. The `hub` server answers
+only the machine its thread runs on, with a session key made for that thread. The Claude Code connector switch
 in plugin settings disables Claude.ai account connectors; it does not disable
 servers from Claude user/project configuration. Other providers can still load
 their own MCP sources alongside Hub tools. Enforcing one MCP source per
@@ -154,8 +183,9 @@ resurrect the old list. The old tables are left in place as a fallback.
 - `src/mcp/` - `stdio.ts`, `http.ts`, `connection.ts`, `execute.ts`,
   `validate.ts`, `content.ts`, `oauth.ts`, `naming.ts`.
 - `src/server/` - `hub.ts` (the domain layer), `selection.ts`, `tools.ts`,
-  `endpoint.ts` (authenticated MCP gateway), `rpc.ts`, `cli.ts`, `services.ts`,
-  `provider-env.ts`, `log.ts`.
+  `thread-mcp.ts` (the `hub` server), `sessions.ts` (releases sessions that
+  cannot update), `rpc.ts`, `cli.ts`, `services.ts`, `provider-env.ts`,
+  `log.ts`.
 - `src/ui/` - `panel.tsx`, `server-form.tsx`, `server-detail.tsx`,
   `tool-test.tsx`, `footer.tsx`, `data.ts`, `rpc.ts`.
 - `contract.ts` - the RPC contract both sides compile against.
@@ -176,6 +206,7 @@ bb mcp-hub call <server> <tool> --args '{"query":"x"}'
 ```bash
 npm install
 npm run verify   # lint, typecheck, build
+npm test         # build, then the tests
 bb plugin install . --yes
 bb plugin reload mcp-hub
 ```

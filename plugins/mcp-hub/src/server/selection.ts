@@ -1,8 +1,8 @@
 // What a session is offered, from the one set of switches there is.
 //
-// A server is on or off for everyone: the management page and the composer
-// popup both flip the same row. There is no per-thread layer to reconcile, so
-// a tool added or switched on later simply reaches the next session.
+import { createHash } from "node:crypto";
+import { normaliseSchema } from "../mcp/validate.js";
+import { descriptionFor, type ToolSurfaces } from "./tools.js";
 import type { ServerRecord, Store, ToolRecord } from "../storage/store.js";
 import type { ConnectionManager } from "../mcp/connection.js";
 
@@ -47,4 +47,43 @@ export function resolveSelection(
   }
 
   return { tools, offered, truncated: offered > TOOL_LIMIT };
+}
+
+export interface AgentCatalog {
+  tools: { name: string; serverId: string; description: string; inputSchema: Record<string, unknown>; readOnly: boolean }[];
+  instructions: string;
+  revision: string;
+  configured: boolean;
+}
+
+/** Hash only what the agent sees, never sync timestamps or connection attempts. */
+export function resolveCatalog(
+  store: Store,
+  connections: Pick<ConnectionManager, "status">,
+  surfaces: ToolSurfaces,
+): AgentCatalog {
+  const selection = resolveSelection(store, connections, surfaces.names(), surfaces.problem);
+  const tools = selection.tools.map(({ server, tool }) => ({
+    name: tool.name,
+    serverId: server.id,
+    description: descriptionFor(server, tool),
+    inputSchema: normaliseSchema(tool.inputSchema),
+    readOnly: tool.readOnly,
+  }));
+  const notes: string[] = [];
+  if (selection.truncated) {
+    notes.push(
+      `${selection.offered} MCP tools are available. This session includes the first ${TOOL_LIMIT}. `
+        + "Turn off unused tools in MCP settings to make room.",
+    );
+  }
+  const servers = store.listServers();
+  const broken = servers.filter((server) => server.enabled && connections.status(server.id).state === "needs-auth");
+  if (broken.length) {
+    notes.push(`These MCP servers need a sign-in before their tools can be offered to a session: ${broken
+      .map((server) => server.name).join(", ")}.`);
+  }
+  const instructions = notes.join("\n\n");
+  const revision = createHash("sha256").update(JSON.stringify({ tools, instructions })).digest("hex");
+  return { tools, instructions, revision, configured: servers.length > 0 };
 }

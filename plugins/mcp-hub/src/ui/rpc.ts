@@ -37,8 +37,6 @@ export function useApi() {
       toolCall: (input: { serverId: string; tool: string; arguments: Record<string, unknown> }) =>
         rpc.call("tool_call", input),
       calls: (input: { serverId: string; limit: number }) => rpc.call("calls", input),
-      restartThread: (input: { threadId: string; interrupt: boolean }) =>
-        rpc.call("restart_thread", input),
     };
   }, [client]);
 }

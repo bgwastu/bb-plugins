@@ -12,10 +12,11 @@ directly, exactly as you would call any other tool.
 ## Names
 
 Every tool is named `<server>_<tool>` - the server's id, an underscore, and the
-name the server itself gave the tool. `composio_GMAIL_SEND_EMAIL` is the
-`GMAIL_SEND_EMAIL` tool on the server whose id is `composio`. If your provider
-wraps BB tools in its own prefix (`mcp__...`), that prefix belongs to the
-provider, not to this plugin.
+name the server itself gave the tool. `linear_create_issue` is the
+`create_issue` tool on the server whose id is `linear`. A tool that already
+starts with its server's id keeps its own name: `COMPOSIO_SEARCH_TOOLS` is on
+`composio`. If your provider wraps BB tools in its own prefix (`mcp__...`),
+that prefix belongs to the provider, not to this plugin.
 
 A name is assigned once and never changes, so a tool named in an earlier turn
 still means the same thing later.
@@ -34,14 +35,15 @@ still load and consume context; MCP Hub does not disable their configuration.
 ## A tool you cannot find
 
 Servers are switched on or off for everyone, and each tool has its own switch.
-Your session carries whatever was on when it started, so a tool the user
-expects and you do not have means one of:
+Your tool list normally follows the switches while you work, so check it again
+rather than relying on what it held earlier. A tool the user expects and you do
+not have means one of:
 
 - the server is off, or the tool is off, in the MCP settings;
 - the server has not been connected yet;
 - the server is waiting for a sign-in;
-- the switch was turned on after your session started - it arrives after a
-  restart, which the MCP popup offers.
+- your client has not reread the list - it arrives with the user's next
+  message.
 
 Do not infer that a capability does not exist from a missing tool name. Say
 which server and tool you would need, and that it is off or not connected - the
@@ -52,7 +54,7 @@ fix is in the MCP settings, not a workaround.
 Switching a server or tool off is immediate, even in a session that already has
 it:
 
-> The MCP server "composio" is turned off, so "composio_..." was not called.
+> The MCP server "linear" is turned off, so "linear_..." was not called.
 
 That is not a failure to work around. Tell the user it is switched off and
 where the switch is.
@@ -94,5 +96,5 @@ reach.
 ## Which servers and tools exist right now
 
 `bb mcp-hub` lists them from a shell, with `--tools` for every tool. That answer
-is the same state the panel shows, so it is not narrower than yours unless your
-session predates a switch.
+is the same state the panel shows, so it is narrower or wider than your own
+list only if your client has not reread it yet.

@@ -49,16 +49,16 @@ export function checkToolSchema(schema: Record<string, unknown>): string | null 
   }
 }
 
+export function descriptionFor(server: ServerRecord, tool: ToolRecord): string {
+  const body = tool.description.trim();
+  const title = tool.title?.trim();
+  const heading = body.length > 0 ? body : (title && title.length > 0 ? title : `${tool.upstreamName} (no description)`);
+  return `${heading}\n\nFrom the MCP server "${server.name}".`;
+}
+
 export function createToolSurfaces(bb: BbPluginApi, deps: ToolSurfacesDeps): ToolSurfaces {
   const registered = new Set<string>();
   const refused = new Map<string, string>();
-
-  function descriptionFor(server: ServerRecord, tool: ToolRecord): string {
-    const body = tool.description.trim();
-    const title = tool.title?.trim();
-    const heading = body.length > 0 ? body : (title && title.length > 0 ? title : `${tool.upstreamName} (no description)`);
-    return `${heading}\n\nFrom the MCP server "${server.name}".`;
-  }
 
   /**
    * The live row for a registered name.
@@ -70,8 +70,8 @@ export function createToolSurfaces(bb: BbPluginApi, deps: ToolSurfacesDeps): Too
   function current(serverId: string, name: string): { server: ServerRecord; tool: ToolRecord } | null {
     const server = deps.store.getServer(serverId);
     if (!server) return null;
-    const tool = deps.store.listTools(serverId).find((candidate) => candidate.name === name);
-    if (!tool || tool.missing) return null;
+    const tool = deps.store.getTool(name);
+    if (tool?.serverId !== serverId || tool.missing) return null;
     return { server, tool };
   }
 

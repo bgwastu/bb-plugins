@@ -1,6 +1,7 @@
-// Tool names the model sees. Always `<server>_<tool>`, so a name says where it
-// comes from and two servers can never collide. Once assigned, a name is
-// stored and never recomputed.
+// Tool names the model sees: `<server>_<tool>`, so a name says where it comes
+// from and two servers can never collide. A tool that already starts with its
+// server's name (Composio's `COMPOSIO_SEARCH_TOOLS`) keeps its own. Once
+// assigned, a name is stored and never recomputed.
 import { createHash } from "node:crypto";
 
 /**
@@ -28,12 +29,16 @@ export function uniqueId(base: string, taken: ReadonlySet<string>): string {
   }
 }
 
+const plain = (value: string): string => value.toLowerCase().replaceAll("-", "_");
+
 /**
  * `<server>_<tool>`, shortened with a hash suffix rather than cut blind when
  * it would be too long, so two long names never truncate to the same thing.
  */
 export function toolName(serverId: string, upstreamName: string, taken: ReadonlySet<string>): string {
-  const full = `${clean(serverId)}_${clean(upstreamName) || "tool"}`;
+  const server = clean(serverId);
+  const tool = clean(upstreamName) || "tool";
+  const full = plain(tool).startsWith(`${plain(server)}_`) ? tool : `${server}_${tool}`;
   let name = full;
   if (full.length > MAX_TOOL_NAME) {
     const digest = createHash("sha256").update(`${serverId}\n${upstreamName}`).digest("hex").slice(0, 6);
