@@ -42,13 +42,6 @@ export function registerRpc(bb: BbPluginApi, hub: Hub, noteOrigin: (origin?: str
       noteOrigin(input.origin);
       return hub.setBearer(input.id, input.bearer, input.origin);
     },
-    // The Hub endpoint's token is BB's, not the hub's: BB checks it before a
-    // request reaches this plugin, and rotating it is BB's `plugin token`.
-    hub_token: async (input) => {
-      const { token } = await bb.sdk.plugins.token({ pluginId: bb.pluginId, rotate: input.rotate });
-      return { token };
-    },
-
     tool_enabled: (input) => ({ updated: hub.setToolEnabled(input.names, input.enabled) }),
 
     tool_call: async (input) => {

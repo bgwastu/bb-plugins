@@ -6,7 +6,6 @@ import { Switch } from "@/components/ui/switch";
 import { type ServerView, type ToolProblem, type ToolView } from "../../contract.js";
 import { currentOrigin, errorText, useConnect, useSnapshot } from "./data.js";
 import { useApi } from "./rpc.js";
-import { HubAccess } from "./credentials.js";
 import { ServerDetail } from "./server-detail.js";
 import { ServerFormDialog } from "./server-form.js";
 import { estimateToolContext, formatEstimatedTokens } from "./token-estimate.js";
@@ -97,7 +96,6 @@ export function McpPanel({ subPath }: { subPath: string }) {
   const [toggling, setToggling] = useState<string[]>([]);
   const [query, setQuery] = useState("");
   const [refreshing, setRefreshing] = useState(false);
-  const [accessOpen, setAccessOpen] = useState(false);
   const onChanged = useCallback(() => void refresh(), [refresh]);
   const connect = useConnect(rpc, onChanged);
   const goToPanel = useCallback((serverId?: string) => navigate.toPluginPanel("mcp-hub", {
@@ -187,27 +185,6 @@ export function McpPanel({ subPath }: { subPath: string }) {
             </Button>
           </div>
         </header>
-
-        <details className="rounded-lg border bg-card" onToggle={(event) => setAccessOpen(event.currentTarget.open)}>
-          <summary className="cursor-pointer list-none px-4 py-3 [&::-webkit-details-marker]:hidden">
-            <span className="text-sm font-medium">Connect an agent outside BB</span>
-            <span className="mt-1 block text-sm text-muted-foreground">
-              Use the Hub endpoint when you launch an MCP client outside BB.
-            </span>
-          </summary>
-          {accessOpen && (
-            <div className="space-y-3 border-t px-4 py-3 text-sm">
-              <p>
-                Add a remote MCP server with this endpoint and the <code>x-bb-plugin-token</code> header. Calls use
-                the Hub’s server and tool switches.
-              </p>
-              <HubAccess />
-              <p className="text-muted-foreground">
-                Use HTTPS except for a loopback BB address. BB-launched agents receive Hub tools through BB directly.
-              </p>
-            </div>
-          )}
-        </details>
 
         <div aria-live="polite" className="empty:hidden">
           {connect.notice && (

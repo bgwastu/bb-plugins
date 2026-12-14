@@ -78,14 +78,6 @@ answers:
 Calls time out after two minutes. A timeout does not prove the operation
 failed; do not repeat it automatically.
 
-## Using the Hub from another agent
-
-MCP Hub also exposes enabled tools through the authenticated Streamable HTTP
-endpoint `/api/v1/plugins/mcp-hub/http/mcp`. Configure the agent with the
-`x-bb-plugin-token` header; obtain the token with `bb plugin token mcp-hub`
-(the user can also copy it from the MCP page).
-The same server and tool switches apply to BB's native tools and this endpoint.
-
 The MCP settings page shows a rough token estimate for enabled tool definitions.
 It covers tool names, descriptions and schemas only; it does not report exact
 provider usage or include prompts, chat history, other MCP sources or results.

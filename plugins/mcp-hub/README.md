@@ -2,8 +2,6 @@
 
 Connect MCP servers to BB - local stdio processes and remote endpoints, on
 OAuth, a bearer token or custom headers - and use their tools in every thread.
-The same catalog is available to other agents through one token-authenticated
-Streamable HTTP endpoint.
 
 Every MCP tool is registered as an ordinary BB agent tool under the name
 `<server>_<tool>`. There is no `mcp_call` front door: the model sees
@@ -62,26 +60,6 @@ switch changes to the current thread automatically. BB releases the session
 after any active turn finishes, so the next message uses the updated tools.
 Releasing a session also stops work that the agent left running in it, such
 as background shells or subagents.
-
-## One endpoint for other agents
-
-MCP Hub serves its enabled tools at
-`/api/v1/plugins/mcp-hub/http/mcp`. Configure an agent's remote MCP transport
-to use that URL with the `x-bb-plugin-token` header. Open **Connect an agent
-outside BB** on the MCP page to show or copy the token, copy a ready-made
-client config, or rotate the token (clients using the old one stop working).
-`bb plugin token mcp-hub` prints it too, and `--rotate` issues a new one. The endpoint requires HTTPS,
-except for loopback addresses, and checks same-origin requests when an Origin
-header is present.
-
-The endpoint reads the same server/tool switches as BB's native tool surface,
-uses the same schema validation and execution path, and records calls in the
-same history. It publishes tools in pages of 100. It is stateless and does not
-send server-initiated notifications; clients read the latest tool list when
-they reconnect or refresh it.
-
-This endpoint is for MCP clients launched outside BB. BB-launched agents get
-MCP Hub tools through BB directly.
 
 ## Errors are answers, not dead connections
 
@@ -156,9 +134,8 @@ servers from Claude user/project configuration. Other providers can still load
 their own MCP sources alongside Hub tools. Enforcing one MCP source per
 BB-launched provider requires provider-launch controls in BB.
 
-Agents launched outside BB do not inherit the Hub connection. Add the endpoint
-and token to that client's MCP configuration, and manage duplicate sources in
-that client.
+MCP Hub tools are provided to agents launched by BB. Other clients use their
+own MCP configuration.
 
 ## Upgrading from 0.1
 

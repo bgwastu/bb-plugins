@@ -3,15 +3,13 @@
 // on whichever side did not follow.
 //
 // The snapshot never carries a credential: the views say only whether one is
-// stored. A value reaches the panel only through `server_credentials` or
-// `hub_token`, which the panel calls when someone opens the Credentials tab
-// or asks to see the Hub token.
+// stored. A value reaches the panel only through `server_credentials`, which
+// the panel calls when someone opens a server's Credentials tab.
 import { defineRpcContract } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 
 /** Realtime channel published after every mutation; clients refetch on it. */
 export const MCP_CHANGED = "mcp-changed";
-export const MCP_HTTP_API_PATH = "/api/v1/plugins/mcp-hub/http/mcp";
 
 export const transportSchema = z.enum(["stdio", "http"]);
 export const authSchema = z.enum(["none", "bearer", "headers", "oauth"]);
@@ -242,12 +240,6 @@ export const contract = defineRpcContract({
   server_set_bearer: {
     input: z.object({ id: z.string(), bearer: z.string(), origin: z.string().optional() }),
     output: z.object({ tools: z.number(), error: z.string().nullable() }),
-  },
-
-  /** The `x-bb-plugin-token` for the Hub endpoint; `rotate` issues a new one. */
-  hub_token: {
-    input: z.object({ rotate: z.boolean() }),
-    output: z.object({ token: z.string() }),
   },
 
   tool_enabled: {

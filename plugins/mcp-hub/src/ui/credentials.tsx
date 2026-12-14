@@ -6,7 +6,7 @@ import { useCallback, useEffect, useState } from "react";
 import { experimental_Icon as Icon } from "@get-bb/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { MCP_HTTP_API_PATH, type Credentials, type ServerView } from "../../contract.js";
+import { type Credentials, type ServerView } from "../../contract.js";
 import { currentOrigin, errorText, useConnect } from "./data.js";
 import { useApi } from "./rpc.js";
 import { serverTarget } from "./server-status.js";
@@ -296,69 +296,6 @@ export function ServerCredentials(props: { server: ServerView; onEdit(): void; o
           {shownNotice.text}
         </p>
       ) : null}
-    </div>
-  );
-}
-
-/**
- * The Hub endpoint and its `x-bb-plugin-token`, fetched when the section is
- * opened. Rotating issues a new token and breaks every client using the old one.
- */
-export function HubAccess() {
-  const rpc = useApi();
-  const [token, setToken] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [rotated, setRotated] = useState(false);
-  const [copied, copy] = useCopied();
-  const endpoint = `${currentOrigin() ?? "https://<bb-host>"}${MCP_HTTP_API_PATH}`;
-
-  const fetchToken = useCallback(async (rotate: boolean) => {
-    setBusy(true);
-    setError(null);
-    try {
-      setToken((await rpc.hubToken({ rotate })).token);
-      setRotated(rotate);
-    } catch (caught) {
-      setError(`${errorText(caught)} Run \`bb plugin token mcp-hub\` instead.`);
-    } finally {
-      setBusy(false);
-    }
-  }, [rpc]);
-
-  useEffect(() => {
-    void fetchToken(false);
-  }, [fetchToken]);
-
-  const config = token
-    ? JSON.stringify({ mcpServers: { "bb-mcp-hub": { type: "http", url: endpoint, headers: { "x-bb-plugin-token": token } } } }, null, 2)
-    : null;
-
-  return (
-    <div className="space-y-3">
-      <Field label="Streamable HTTP endpoint">
-        <code className="block overflow-x-auto rounded-md bg-muted px-2 py-1 font-mono text-xs">{endpoint}</code>
-      </Field>
-      <Field label="x-bb-plugin-token header"
-        hint={rotated ? "New token issued. Clients using the old one now get 401 until you update them." : undefined}>
-        {token ? <SecretValue value={token} label="Hub token" />
-          : error ? <p role="alert" className="text-xs text-destructive">{error}</p>
-            : <p className="text-xs text-muted-foreground">Loading…</p>}
-      </Field>
-      <div className="flex flex-wrap items-center gap-2">
-        <Button size="sm" variant="outline" disabled={!config} onClick={() => { if (config) void copy(config); }}>
-          <Icon name={copied ? "Check" : "Copy"} className="size-3.5" aria-hidden />
-          {copied ? "Copied" : "Copy client config"}
-        </Button>
-        <Button size="sm" variant="ghost" disabled={busy}
-          onClick={() => {
-            if (!window.confirm("Rotate the Hub token? Every client using the current token stops working until you give it the new one.")) return;
-            void fetchToken(true);
-          }}>
-          <Icon name="RotateCcw" className="size-3.5" aria-hidden />
-          {busy && token ? "Rotating…" : "Rotate token"}
-        </Button>
-      </div>
     </div>
   );
 }
