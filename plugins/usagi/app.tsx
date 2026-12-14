@@ -8,7 +8,7 @@ import {
 } from "@get-bb/plugin-sdk/app";
 import type { rpcContract } from "./server";
 import type { UsagiBoardData, UsagiMeter } from "./lib/types";
-import { clampPercent, formatResetCountdown, meterFillColor } from "./lib/format";
+import { clampPercent, formatMeterLabel, formatResetCountdown, meterFillColor } from "./lib/format";
 import { providerLabel, type UsagiProviderIcons } from "./lib/types";
 import { AccountTile } from "./components/account-tile";
 import { ProviderIcon, RabbitIcon } from "./components/provider-icons";
@@ -320,12 +320,14 @@ function MiniTile({ item, providers, icons, showName }: {
   const details = [label, account.name, usage?.plan].filter(Boolean).join(" — ");
   return (
     <div className="min-w-0 space-y-1">
-      <div className="flex min-w-0 flex-wrap items-center gap-1.5" title={details}>
+      <div className="flex min-w-0 items-center gap-1.5" title={details}>
         <ProviderIcon provider={account.provider} size={12} svg={icons[account.provider]} />
         <span className="truncate text-[11px] font-medium text-foreground">{label}</span>
         {showName ? (
           <span className="min-w-0 truncate text-[11px] text-muted-foreground">{account.name.split("@")[0]}</span>
         ) : null}
+      </div>
+      <div className="h-3 min-w-0 overflow-hidden">
         <UsageHighlights usage={usage} compact inline />
       </div>
       {failed ? (
@@ -340,6 +342,7 @@ function MiniTile({ item, providers, icons, showName }: {
 }
 
 function MiniMeter({ meter }: { meter: UsagiMeter }) {
+  const label = formatMeterLabel(meter.label);
   const left = meterLeftPercent(meter);
   const reset = meter.resetsAt ? formatResetCountdown(meter.resetsAt) : null;
   const hasReset = reset != null && reset !== "\u2014";
@@ -352,8 +355,8 @@ function MiniMeter({ meter }: { meter: UsagiMeter }) {
   const colors = left != null ? meterFillColor(100 - left) : null;
   return (
     <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_2.5rem_auto] items-center gap-x-2 text-[11px] leading-4"
-      title={`${meter.label}${left != null ? `: ${Math.round(left)}% left` : `: ${value}`}${hasReset ? `, resets in ${reset}` : ""}`}>
-      <span className={cn("truncate text-muted-foreground", left == null && "col-span-2")}>{meter.label}</span>
+      title={`${label}${left != null ? `: ${Math.round(left)}% left` : `: ${value}`}${hasReset ? `, resets in ${reset}` : ""}`}>
+      <span className={cn("truncate text-muted-foreground", left == null && "col-span-2")}>{label}</span>
       {left != null && colors ? (
         <span className="h-1 overflow-hidden rounded-full bg-muted">
           <span className={`block h-full rounded-full ${colors.bg}`} style={{ width: `${left}%` }} />

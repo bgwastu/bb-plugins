@@ -4,6 +4,7 @@ import {
   clampPercent,
   remainingPercent,
   formatResetCountdown,
+  formatMeterLabel,
   meterFillColor,
 } from "../lib/format";
 
@@ -40,6 +41,7 @@ function valueTextOf(meter: UsagiMeter, remainingPct: number | null): string {
 }
 
 export function MeterBar({ meter, compact = false }: MeterBarProps) {
+  const label = formatMeterLabel(meter.label);
   const usedPct = usedPercentOf(meter);
   const remainingPct = usedPct != null ? remainingPercent(usedPct) : null;
   const colors = usedPct != null ? meterFillColor(usedPct) : null;
@@ -50,7 +52,7 @@ export function MeterBar({ meter, compact = false }: MeterBarProps) {
   return (
     <div className="flex min-w-0 flex-col gap-0.5">
       <div className="flex min-w-0 items-baseline justify-between gap-2 text-xs leading-tight">
-        <span className={`truncate text-foreground/90 ${compact ? "text-[11px]" : "text-xs"}`} title={meter.label}>{meter.label}</span>
+        <span className={`truncate text-foreground/90 ${compact ? "text-[11px]" : "text-xs"}`} title={label}>{label}</span>
         <span className={`shrink-0 font-mono tabular-nums text-muted-foreground ${compact ? "text-[10px]" : "text-[11px]"}`}>{valueText}</span>
       </div>
 
@@ -58,11 +60,11 @@ export function MeterBar({ meter, compact = false }: MeterBarProps) {
         <div
           className={`${compact ? "h-1" : "h-1.5"} w-full overflow-hidden rounded-full bg-muted`}
           role="progressbar"
-          aria-label={`${meter.label} remaining`}
+          aria-label={`${label} remaining`}
           aria-valuenow={Math.round(remainingPct)}
           aria-valuemin={0}
           aria-valuemax={100}
-          title={`${meter.label}: ${Math.round(usedPct!)}% used, ${Math.round(remainingPct)}% left`}
+          title={`${label}: ${Math.round(usedPct!)}% used, ${Math.round(remainingPct)}% left`}
         >
           <div
             className={`h-full rounded-full transition-[width] duration-300 ease-out ${colors.bg}`}

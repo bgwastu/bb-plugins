@@ -7,6 +7,7 @@ import {
 } from "./lib/types";
 import {
   describeSavedResets,
+  formatMeterLabel,
   formatPlanPeriod,
   formatResetCountdown,
   remainingPercent,
@@ -255,7 +256,7 @@ export default async function plugin(bb: BbPluginApi) {
             status: u?.status ?? "unknown",
             meters: (u?.meters ?? []).map((m) => ({
               id: m.id,
-              label: m.label,
+              label: formatMeterLabel(m.label),
               kind: m.kind,
               usedPercent: m.usedPercent,
               remaining: m.remaining,
@@ -341,12 +342,12 @@ export default async function plugin(bb: BbPluginApi) {
             const mSummary = (a.usage?.meters ?? [])
               .map((m) => {
                 if (m.usedPercent != null) {
-                  return `${m.label}: ${Math.round(100 - m.usedPercent)}% left`;
+                  return `${formatMeterLabel(m.label)}: ${Math.round(100 - m.usedPercent)}% left`;
                 }
                 if (m.remaining != null && m.limit != null) {
-                  return `${m.label}: ${m.remaining}/${m.limit} left`;
+                  return `${formatMeterLabel(m.label)}: ${m.remaining}/${m.limit} left`;
                 }
-                return `${m.label}`;
+                return formatMeterLabel(m.label);
               })
               .join(" | ");
             const highlights = [
@@ -401,7 +402,8 @@ export default async function plugin(bb: BbPluginApi) {
           }
 
           for (const m of meters) {
-            let meterLine = `  - ${m.label.padEnd(26)}: `;
+            const label = formatMeterLabel(m.label);
+            let meterLine = `  - ${label.padEnd(26)}: `;
             if (m.usedPercent != null) {
               const rem = remainingPercent(clampPercent(m.usedPercent));
               meterLine += `${Math.round(rem)}% remaining (${Math.round(m.usedPercent)}% used)`;

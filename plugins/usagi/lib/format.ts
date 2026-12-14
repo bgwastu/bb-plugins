@@ -16,6 +16,10 @@ export function formatResetCountdown(
   return `${Math.max(minutes, 1)}m`;
 }
 
+export function formatMeterLabel(label: string): string {
+  return label.replace(/\s*·\s*/g, " — ");
+}
+
 export function formatShortDate(timestamp: number): string {
   const date = new Date(timestamp);
   if (!Number.isFinite(date.getTime())) return "—";
