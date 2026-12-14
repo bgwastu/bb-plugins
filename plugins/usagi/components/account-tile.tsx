@@ -9,6 +9,7 @@ import { providerLabel } from "../lib/types";
 import { ProviderIcon } from "./provider-icons";
 import { MeterBar } from "./meter-bar";
 import { Icon } from "./ui/icon";
+import { UsageHighlights } from "./usage-highlights";
 
 type AccountTileProps = {
   item: UsagiAccountItem;
@@ -73,6 +74,8 @@ export function AccountTile({ item, providers, icons, compact = false }: Account
             </span>
           ) : null}
         </div>
+
+        <UsageHighlights usage={usage} compact={compact} />
 
         {/* Status / Error */}
         {usage?.status === "error" ? (

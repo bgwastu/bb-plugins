@@ -16,6 +16,34 @@ export function formatResetCountdown(
   return `${Math.max(minutes, 1)}m`;
 }
 
+export function formatShortDate(timestamp: number): string {
+  const date = new Date(timestamp);
+  if (!Number.isFinite(date.getTime())) return "—";
+  const options: Intl.DateTimeFormatOptions = { month: "short", day: "numeric" };
+  if (date.getFullYear() !== new Date().getFullYear()) options.year = "numeric";
+  return date.toLocaleDateString(undefined, options);
+}
+
+export function formatPlanPeriod(period: {
+  until: number;
+  renews: boolean;
+}): string {
+  return `${period.renews ? "Renews" : "Ends"} ${formatShortDate(period.until)}`;
+}
+
+export function describeSavedResets(resets: {
+  available: number;
+  usableNow?: number;
+  nextExpiresAt?: number;
+}): string {
+  const count = `${resets.available} saved reset${resets.available === 1 ? "" : "s"}`;
+  const usable = resets.usableNow == null ? "" : `${resets.usableNow} usable now`;
+  const expiry = resets.nextExpiresAt == null
+    ? ""
+    : `next expires ${formatShortDate(resets.nextExpiresAt)}`;
+  return [count, usable, expiry].filter(Boolean).join("; ");
+}
+
 export function clampPercent(value: number): number {
   if (!Number.isFinite(value)) return 0;
   return Math.min(100, Math.max(0, value));

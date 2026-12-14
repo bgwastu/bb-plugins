@@ -13,6 +13,7 @@ import { providerLabel, type UsagiProviderIcons } from "./lib/types";
 import { AccountTile } from "./components/account-tile";
 import { ProviderIcon, RabbitIcon } from "./components/provider-icons";
 import { MeterBar } from "./components/meter-bar";
+import { UsageHighlights } from "./components/usage-highlights";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
 import { Icon } from "./components/ui/icon";
@@ -316,7 +317,7 @@ function MiniTile({ item, providers, icons, showName }: {
   const label = providerLabel(providers, account.provider);
   const failed = usage?.status === "error" || account.authStatus === "reauth_required";
   const meters = homepageMeters(usage?.meters ?? []);
-  const details = [label, account.name, usage?.plan].filter(Boolean).join(" · ");
+  const details = [label, account.name, usage?.plan].filter(Boolean).join(" — ");
   return (
     <div className="min-w-0 space-y-1">
       <div className="flex min-w-0 items-center gap-1.5" title={details}>
@@ -326,6 +327,7 @@ function MiniTile({ item, providers, icons, showName }: {
           <span className="min-w-0 truncate text-[11px] text-muted-foreground">{account.name.split("@")[0]}</span>
         ) : null}
       </div>
+      <UsageHighlights usage={usage} compact />
       {failed ? (
         <p className="truncate text-[11px] text-rose-500" title={usage?.error}>Sign in again</p>
       ) : meters.length === 0 ? (
@@ -359,7 +361,7 @@ function MiniMeter({ meter }: { meter: UsagiMeter }) {
       ) : null}
       <span className={cn("min-w-[2.25rem] whitespace-nowrap text-right tabular-nums text-foreground", low && colors?.text)}>
         {value}
-        {low && hasReset ? <span className="text-muted-foreground"> · {reset!.split(" ")[0]}</span> : null}
+        {low && hasReset ? <span className="text-muted-foreground"> ({reset!.split(" ")[0]})</span> : null}
       </span>
     </div>
   );
@@ -498,7 +500,7 @@ function UsagiSettingsSection() {
             {error
               ? `Unable to reach Usagi: ${error}`
               : board
-                ? `Connected · ${board.accounts.length} accounts reporting live`
+                ? `Connected — ${board.accounts.length} accounts reporting live`
                 : loading
                   ? "Connecting..."
                   : "Not connected yet"}

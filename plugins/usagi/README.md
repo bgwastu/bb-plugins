@@ -13,13 +13,14 @@ Connects to the [Usagi service](https://github.com/bgwastu/usagi).
   - Interactive filter chips by provider and instant search
   - Progress meter bars with color-coded alerts (Healthy, Warning >75%, Critical >90%)
   - Reset countdown timers ("Resets in 1d 11h")
+  - Codex plan renewal or end date, plus saved reset count, readiness, and expiry
   - Expandable model breakdown for Antigravity (Gemini 2.5 Pro, Claude Sonnet 4.6 Thinking, Flash, etc.)
   - Button to open the configured Usagi web dashboard
 - 🏷️ **Sidebar Accessory**: Live account counter badge right on the sidebar row.
 - 🏠 **Homepage Section**: AI Quota snapshot card on the BB homepage / new thread view.
 - 💬 **Thread Right-Panel Action**: Open the "AI Quota" inspector in any active thread to monitor rate limits while prompting.
 - 💻 **CLI Command**:
-  - `bb usagi` — Formatted overview of all accounts, meters, remaining percentages, and reset countdowns.
+  - `bb usagi` — Formatted overview of all accounts, meters, remaining percentages, reset countdowns, and Codex plan details.
   - `bb usagi list [--json]` — Quick summary or full JSON payload.
   - `bb usagi refresh` — Force an immediate re-fetch from the Usagi endpoint.
 

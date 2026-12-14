@@ -5,7 +5,13 @@ import {
   type UsagiBoardData,
   type UsagiProviderIcons,
 } from "./lib/types";
-import { formatResetCountdown, remainingPercent, clampPercent } from "./lib/format";
+import {
+  describeSavedResets,
+  formatPlanPeriod,
+  formatResetCountdown,
+  remainingPercent,
+  clampPercent,
+} from "./lib/format";
 
 const DEFAULT_ENDPOINT = "";
 const USAGI_UPDATED_CHANNEL = "usagi:updated";
@@ -244,6 +250,8 @@ export default async function plugin(bb: BbPluginApi) {
             provider: acc.provider,
             name: acc.name,
             plan: u?.plan ?? "unknown",
+            planPeriod: u?.planPeriod,
+            savedResets: u?.savedResets,
             status: u?.status ?? "unknown",
             meters: (u?.meters ?? []).map((m) => ({
               id: m.id,
@@ -341,7 +349,13 @@ export default async function plugin(bb: BbPluginApi) {
                 return `${m.label}`;
               })
               .join(" | ");
-            return `• [${a.account.provider.toUpperCase()}] ${a.account.name} (${a.usage?.plan ?? "free"}) — ${mSummary}`;
+            const highlights = [
+              a.usage?.planPeriod ? formatPlanPeriod(a.usage.planPeriod) : "",
+              a.usage?.savedResets?.available
+                ? describeSavedResets(a.usage.savedResets)
+                : "",
+            ].filter(Boolean).join("; ");
+            return `• [${a.account.provider.toUpperCase()}] ${a.account.name} (${a.usage?.plan ?? "free"}) — ${mSummary}${highlights ? `\n  ${highlights}` : ""}`;
           });
           return {
             exitCode: 0,
@@ -362,17 +376,22 @@ export default async function plugin(bb: BbPluginApi) {
 
         out.push("");
         out.push("🐰 Usagi AI Usage Board");
-        out.push(`Generated: ${new Date(board.generatedAt).toLocaleString()} · ${board.accounts.length} accounts`);
+        out.push(`Generated: ${new Date(board.generatedAt).toLocaleString()} | ${board.accounts.length} accounts`);
         out.push("=".repeat(64));
 
         for (const item of board.accounts) {
           const { account, usage } = item;
           const plan = usage?.plan ? `[${usage.plan.toUpperCase()}]` : "";
-          out.push(`\n▶ ${account.provider.toUpperCase()} · ${account.name} ${plan}`);
+          out.push(`\n▶ ${account.provider.toUpperCase()} — ${account.name} ${plan}`);
 
           if (!usage || usage.status === "error") {
             out.push(`  ! Status: ${usage?.error ?? "unavailable"}`);
             continue;
+          }
+
+          if (usage.planPeriod) out.push(`  ${formatPlanPeriod(usage.planPeriod)}`);
+          if (usage.savedResets?.available) {
+            out.push(`  ${describeSavedResets(usage.savedResets)}`);
           }
 
           const meters = usage.meters ?? [];
@@ -412,7 +431,7 @@ export default async function plugin(bb: BbPluginApi) {
 
         out.push("");
         out.push("=".repeat(64));
-        out.push("Run 'bb usagi refresh' to force update · Open BB sidebar to view GUI");
+        out.push("Run 'bb usagi refresh' to force an update. Open the BB sidebar to view the dashboard.");
         out.push("");
 
         return { exitCode: 0, stdout: out.join("\n") };

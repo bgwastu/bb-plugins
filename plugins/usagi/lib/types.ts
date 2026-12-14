@@ -15,6 +15,17 @@ export const meterSchema = z.object({
 
 export type UsagiMeter = z.infer<typeof meterSchema>;
 
+const planPeriodSchema = z.object({
+  until: z.number(),
+  renews: z.boolean(),
+});
+
+const savedResetsSchema = z.object({
+  available: z.number(),
+  usableNow: z.number().optional(),
+  nextExpiresAt: z.number().optional(),
+});
+
 export const accountSchema = z.object({
   id: z.string(),
   provider: z.string(),
@@ -32,6 +43,8 @@ export const usageSchema = z.object({
   provider: z.string(),
   accountLabel: z.string().optional(),
   plan: z.string().optional(),
+  planPeriod: planPeriodSchema.optional(),
+  savedResets: savedResetsSchema.optional(),
   meters: z.array(meterSchema).default([]),
   detailMeters: z.array(meterSchema).optional(),
   fetchedAt: z.number().optional(),
