@@ -9,6 +9,7 @@
     { "name": "pi", "source": "./plugins/pi" },
     { "name": "usagi", "source": "./plugins/usagi" },
     { "name": "secret-guard", "source": "./plugins/secret-guard" },
+    { "name": "project-picker", "source": "./plugins/project-picker" },
     { "name": "mcp-hub", "source": "./plugins/mcp-hub" },
     { "name": "skills-manager", "source": "./plugins/skills-manager" },
     { "name": "no-voice", "source": "./plugins/no-voice" }
