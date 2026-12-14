@@ -91,6 +91,9 @@ export function McpPanel({ subPath }: { subPath: string }) {
   const { snapshot, error, loading, refresh } = useSnapshot();
   const [editing, setEditing] = useState<ServerView | null>(null);
   const [formOpen, setFormOpen] = useState(false);
+  // On phones a closed dialog stays in the page, so a reused form opens behind the server
+  // details. Each opening gets a new one, which lands on top.
+  const [formKey, setFormKey] = useState(0);
   const [openId, setOpenId] = useState<string | null>(null);
   const [testing, setTesting] = useState<{ server: ServerView; tool: string | null } | null>(null);
   const [toggling, setToggling] = useState<string[]>([]);
@@ -147,9 +150,10 @@ export function McpPanel({ subPath }: { subPath: string }) {
     }
   }
 
-  function addServer(): void {
-    setEditing(null);
+  function openForm(server: ServerView | null): void {
+    setEditing(server);
     setFormOpen(true);
+    setFormKey((key) => key + 1);
   }
 
   const openServer = servers.find((server) => serverRoute
@@ -179,7 +183,7 @@ export function McpPanel({ subPath }: { subPath: string }) {
                 {refreshing ? "Refreshing…" : "Refresh"}
               </Button>
             )}
-            <Button type="button" size="sm" onClick={addServer}>
+            <Button type="button" size="sm" onClick={() => openForm(null)}>
               <Icon name="Plus" className="size-3.5" aria-hidden />
               Add server
             </Button>
@@ -231,7 +235,7 @@ export function McpPanel({ subPath }: { subPath: string }) {
                 Add a remote MCP URL (sign-in is handled for you) or a local command.
               </p>
             </div>
-            <Button size="sm" onClick={addServer}>Add your first server</Button>
+            <Button size="sm" onClick={() => openForm(null)}>Add your first server</Button>
           </div>
         )}
 
@@ -270,9 +274,7 @@ export function McpPanel({ subPath }: { subPath: string }) {
           if (serverRoute) goToPanel();
         }}
         onEdit={() => {
-          if (!openServer) return;
-          setEditing(openServer);
-          setFormOpen(true);
+          if (openServer) openForm(openServer);
         }}
         onChanged={onChanged}
         onTest={(tool) => {
@@ -282,6 +284,7 @@ export function McpPanel({ subPath }: { subPath: string }) {
       />
 
       <ServerFormDialog
+        key={formKey}
         open={formOpen || addingFromMenu}
         onOpenChange={(open) => {
           setFormOpen(open);

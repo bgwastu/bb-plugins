@@ -119,6 +119,10 @@ export function ServerDetail(props: {
               <DialogTitle className="truncate">{server.name}</DialogTitle>
               <DialogDescription className="truncate font-mono text-xs">{serverTarget(server)} · {authLabel}</DialogDescription>
             </div>
+            <Button size="sm" variant="outline" className="shrink-0" onClick={props.onEdit}>
+              <Icon name="Edit" className="size-3.5" aria-hidden />
+              Edit
+            </Button>
             <Switch checked={server.enabled} disabled={busy}
               onCheckedChange={(enabled) => void act(() => rpc.serverEnabled({ id: server.id, enabled }))}
               aria-label={`${server.enabled ? "Turn off" : "Turn on"} ${server.name}`} />
@@ -290,12 +294,7 @@ export function ServerDetail(props: {
             <ServerCredentials server={server} onEdit={props.onEdit} onChanged={props.onChanged} />
           )}
 
-          <div className="flex items-center gap-1 border-t pt-3">
-            <Button size="sm" variant="ghost" onClick={props.onEdit}>
-              <Icon name="Edit" className="size-3.5" aria-hidden />
-              Edit
-            </Button>
-            <span className="flex-1" />
+          <div className="flex justify-end border-t pt-3">
             <Button size="sm" variant="ghost" className="text-destructive hover:text-destructive" disabled={busy}
               onClick={() => {
                 if (!window.confirm(`Remove "${server.name}"? Its tools disappear from every thread.`)) return;
