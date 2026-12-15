@@ -11,12 +11,17 @@ interface TurnMessage {
 
 const MAX_HANDOFF_CHARS = 12_000;
 
-function extractUserText(event: ThreadEventRow): string | null {
+function getEventData(event: ThreadEventRow): Record<string, unknown> {
   const raw = event as unknown as Record<string, unknown>;
-  if (typeof raw.prompt === "string" && raw.prompt.trim().length > 0) {
-    return raw.prompt.trim();
+  return (raw.data && typeof raw.data === "object" ? raw.data : raw) as Record<string, unknown>;
+}
+
+function extractUserText(event: ThreadEventRow): string | null {
+  const data = getEventData(event);
+  if (typeof data.prompt === "string" && data.prompt.trim().length > 0) {
+    return data.prompt.trim();
   }
-  const input = raw.input;
+  const input = data.input;
   if (Array.isArray(input)) {
     const parts: string[] = [];
     for (const part of input) {
@@ -54,7 +59,8 @@ function extractMessages(events: readonly ThreadEventRow[], cutoffSeq: number, i
     }
 
     if (event.type === "item/completed") {
-      const item = (event as { item?: Record<string, unknown> }).item;
+      const data = getEventData(event);
+      const item = data.item as Record<string, unknown> | undefined;
       if (
         item &&
         item.type === "agentMessage" &&
