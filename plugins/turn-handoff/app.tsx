@@ -163,7 +163,7 @@ export default definePluginApp((app) => {
       useEffect(() => {
         if (!modal) return;
         const onKeyDown = (e: KeyboardEvent) => {
-          if (e.key === "Escape" && !submitting) {
+          if (e.key === "Escape" && !e.defaultPrevented && !submitting) {
             openModal(null);
           }
         };
@@ -180,7 +180,7 @@ export default definePluginApp((app) => {
           style={{
             position: "fixed",
             inset: 0,
-            zIndex: 9999,
+            zIndex: 40,
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
