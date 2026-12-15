@@ -934,13 +934,24 @@ export const experimental_providerBridge = {
           applyHostThreadMetadataInput(threadId, metadataInput, { clearNativeAuto: true });
         }
       }
+      getCheckpointTracker().processInboundRequest(enriched, proxyStateDir);
+      if (
+        enriched &&
+        typeof enriched === "object" &&
+        !Array.isArray(enriched) &&
+        (enriched as Record<string, unknown>).method === "thread/fork" &&
+        (enriched as Record<string, any>).params &&
+        typeof (enriched as Record<string, any>).params === "object" &&
+        "sourceProviderCheckpointId" in (enriched as Record<string, any>).params
+      ) {
+        delete (enriched as Record<string, any>).params.sourceProviderCheckpointId;
+      }
       const outboundLine = mapPromptMode(
         enriched === null ? line : JSON.stringify(enriched),
         enriched,
         threadId !== undefined && !metadataInput.clearNativeAutoOffered && nativeAutoOffered.has(threadId),
       );
       getAutoCompactionTracker().handleInboundRequest(enriched);
-      getCheckpointTracker().processInboundRequest(enriched, proxyStateDir);
       const closeDeltas = getBackgroundTaskTracker().handleInboundRequest(enriched);
       if (closeDeltas.length > 0 && threadId !== undefined) {
         const write = rawStdoutWrite ?? process.stdout.write.bind(process.stdout);
