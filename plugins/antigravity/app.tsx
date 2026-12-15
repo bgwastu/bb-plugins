@@ -2674,7 +2674,7 @@ function BuiltinProviderSettingsSection() {
   );
 }
 
-const REPO_URL = "https://github.com/tymshe/bb-plugin-antigravity-plus";
+const REPO_URL = "https://github.com/bgwastu/bb-plugins";
 const REPO_ISSUES_URL = `${REPO_URL}/issues`;
 const PLUGIN_VERSION = packageJson.version;
 

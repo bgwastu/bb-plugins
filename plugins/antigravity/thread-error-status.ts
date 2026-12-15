@@ -15,7 +15,7 @@ import type { PluginComposerThreadRowStatus } from "@get-bb/plugin-sdk/app";
  * Kept silent for now to match BB's default notification behavior.
  */
 
-export const ANTIGRAVITY_PROVIDER_ID = "antigravity-plus";
+export const ANTIGRAVITY_PROVIDER_ID = "antigravity";
 
 export const ANTIGRAVITY_THREAD_ERROR_STATUS: PluginComposerThreadRowStatus = {
   icon: "CircleX",

@@ -46,7 +46,7 @@ import { BoundedSet } from "./runtime-primitives.ts";
  *   an unknown reset; Provider Retry then records "not-resettable" instead of guessing.
  */
 
-export const ANTIGRAVITY_RATE_LIMIT_PROVIDER_ID = "antigravity-plus";
+export const ANTIGRAVITY_RATE_LIMIT_PROVIDER_ID = "antigravity";
 export const QUOTA_REACHED_PROVIDER_CODE = "quota_reached";
 
 export type UnavailableHttpStatusCode = 500 | 502 | 503 | 504;

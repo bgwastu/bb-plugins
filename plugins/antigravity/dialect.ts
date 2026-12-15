@@ -68,7 +68,7 @@ export type AcpDialectToolClassification =
       item: DeltaItemShape;
     };
 
-export const ANTIGRAVITY_ACP_DIALECT_ID = "antigravity-plus";
+export const ANTIGRAVITY_ACP_DIALECT_ID = "antigravity";
 
 export const CANONICAL_ANTIGRAVITY_TOOLS: ReadonlySet<string> = new Set([
   // Execution

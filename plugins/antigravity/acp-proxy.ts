@@ -69,6 +69,7 @@ import { basename, dirname, isAbsolute, join } from "node:path";
 import { z } from "zod";
 import { atomicWriteFile, BoundedMap, readBoundedRegularFile, readNewlineLines, sanitizeSubprocessEnv } from "./runtime-primitives.ts";
 import { forkAgyConversation, resolveAgyAppDataDir, syncAgyConversationWorkspace, type SqliteDatabaseClass } from "./agy-fork.ts";
+import { takePendingCheckpointFork } from "./agy-checkpoint-fork.ts";
 import { BB_ANTIGRAVITY_AUTH_STATE_ENV, readAgyAuthStateStamp } from "./auth-state.ts";
 import { readNewSwarmBoardMessages, readSwarmWorkerConversationIds } from "./swarm-board.ts";
 import {
@@ -833,7 +834,9 @@ export interface AgyAcpProxyOptions {
   /** Antigravity app data directory for read-only swarm membership and board completion checks. */
   appDataDir?: string;
   /** Copies an agy conversation and returns the new id; when set, the proxy advertises session/fork. */
-  fork?(sourceSessionId: string): string;
+  fork?(sourceSessionId: string, cutoffIdx?: number): string;
+  /** Consumes any staged checkpoint cutoff index for a mid-thread session/fork. */
+  takeCheckpoint?(sourceSessionId: string): number | undefined;
   /** Syncs a conversation's persisted primary workspace directory before session/resume or session/load. */
   syncWorkspace?(sessionId: string, cwd: string): void;
   log?(message: string): void;
@@ -912,8 +915,11 @@ export class AgyAcpProxy {
           });
           break;
         case "session/fork": {
-          if (this.options.fork && !this.nativeFork) return this.forkSession(message, params);
           const sourceId = typeof params.sessionId === "string" ? params.sessionId : undefined;
+          const cutoffIdx = sourceId ? this.options.takeCheckpoint?.(sourceId) : undefined;
+          if (this.options.fork && (cutoffIdx !== undefined || !this.nativeFork)) {
+            return this.forkSession(message, params, cutoffIdx);
+          }
           const explicit = readSystemPromptAppend(params._meta);
           const fresh = this.takeLaunchInstructions();
           const instructions = explicit ?? fresh ?? (sourceId ? this.options.store.get(sourceId) : undefined);
@@ -1322,7 +1328,7 @@ export class AgyAcpProxy {
    * ACP session/fork at the tip: copy the agy conversation, carry its instructions over, and open
    * the copy with session/resume. bb may then close it here and resume it in the new thread's agy.
    */
-  private forkSession(message: Json, params: Json): void {
+  private forkSession(message: Json, params: Json, cutoffIdx?: number): void {
     const reply = (body: Json) => this.options.toClient(JSON.stringify({ jsonrpc: "2.0", id: message.id, ...body }));
     const sourceId = params.sessionId;
     if (typeof sourceId !== "string") {
@@ -1330,7 +1336,7 @@ export class AgyAcpProxy {
     }
     let forkedId: string;
     try {
-      forkedId = this.options.fork!(sourceId);
+      forkedId = this.options.fork!(sourceId, cutoffIdx);
     } catch (error) {
       return reply({ error: { code: -32603, message: `Could not fork the Antigravity conversation: ${error instanceof Error ? error.message : String(error)}` } });
     }
@@ -1618,7 +1624,8 @@ export async function runAgyAcpProxy(argv: string[]): Promise<void> {
     ...(pendingLaunch.instructions !== undefined ? { launchInstructions: pendingLaunch.instructions } : {}),
     ...(pendingLaunch.requireRestore ? { requireRestore: true } : {}),
     ...(Database ? {
-      fork: (sourceId: string) => forkAgyConversation(appDataDir, sourceId, Database, undefined, log),
+      fork: (sourceId: string, cutoffIdx?: number) => forkAgyConversation(appDataDir, sourceId, Database, undefined, log, cutoffIdx),
+      takeCheckpoint: (sourceId: string) => takePendingCheckpointFork(stateDir, sourceId),
       syncWorkspace: (sessionId: string, cwd: string) => { syncAgyConversationWorkspace(appDataDir, sessionId, cwd, Database, log); },
     } : {}),
     log,

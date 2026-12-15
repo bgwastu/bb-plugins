@@ -1,13 +1,13 @@
 {
-  "name": "bb-plugin-antigravity-plus",
+  "name": "bb-plugin-antigravity",
   "version": "0.2.28",
   "type": "module",
   "license": "MIT",
   "author": "Tim Sherstyuk",
   "description": "Upgrade built-in Antigravity ACP into a full native provider with 5h/7d quotas, Auto and /plan, thread forking, and a live /swarm board.",
-  "homepage": "https://github.com/tymshe/bb-plugin-antigravity-plus#readme",
+  "homepage": "https://github.com/bgwastu/bb-plugins#readme",
   "bugs": {
-    "url": "https://github.com/tymshe/bb-plugin-antigravity-plus/issues"
+    "url": "https://github.com/bgwastu/bb-plugins/issues"
   },
   "keywords": [
     "bb-plugin",
@@ -66,7 +66,7 @@
     "node": ">=22"
   },
   "bb": {
-    "name": "Antigravity Provider +",
+    "name": "Antigravity",
     "description": "Upgrade built-in Antigravity ACP into a full native provider with 5h/7d quotas, Auto and /plan, thread forking, and a live /swarm board.",
     "branding": {
       "icon": "./assets/icon.svg"
@@ -111,6 +111,6 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/tymshe/bb-plugin-antigravity-plus.git"
+    "url": "https://github.com/bgwastu/bb-plugins.git"
   }
 }

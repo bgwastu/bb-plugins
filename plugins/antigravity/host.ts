@@ -16,6 +16,7 @@ import { createQuotaLimitTracker } from "./quota-limit.ts";
 import { AGY_LOGIN_COMMAND, MINIMUM_SUPPORTED_AGY_VERSION, planAntigravityInstallationRun, readAntigravityHealth, readAntigravityInstallationStatus } from "./maintenance.ts";
 import { ensureStableProxyHostFile, resolveAntigravityCommand, resolveAntigravityLaunchProfile, resolveAntigravityLaunchSpec, resolveAntigravityProfileArgs } from "./cli.ts";
 import { AGY_ACP_PROXY_FLAG, createSessionInstructionsCoordinator, runAgyAcpProxy } from "./acp-proxy.ts";
+import { createCheckpointTracker, type CheckpointTracker } from "./agy-checkpoint-fork.ts";
 import { resolveAgyAppDataDir, resolveAgyProfile } from "./agy-fork.ts";
 import { resolveAgyPluginSkillRoots } from "./agy-plugins.ts";
 import { readAgyAuthStateStamp } from "./auth-state.ts";
@@ -83,6 +84,15 @@ function getSessionInstructions() {
   return sessionInstructions ??= createSessionInstructionsCoordinator({
     resolveAppDataDir: request => resolveAntigravityLaunchProfile(request).appDataDir,
     deferBridgeTools: antigravityAcpDialect.deferBridgeTools === true,
+  });
+}
+
+let checkpointTracker: CheckpointTracker | undefined;
+
+function getCheckpointTracker(): CheckpointTracker {
+  return checkpointTracker ??= createCheckpointTracker({
+    resolveAppDataDir: () => resolveAgyAppDataDir([]),
+    loadSqlite: () => import("node:sqlite").then(m => m.DatabaseSync as unknown as import("./agy-fork.ts").SqliteDatabaseClass).catch(() => undefined),
   });
 }
 
@@ -313,6 +323,7 @@ function applyHostThreadMetadataInput(
 
 export function rememberApprovalSetting(request: any) {
   subagentController.rememberAndTransformRequest("", request);
+  getCheckpointTracker().processInboundRequest(request, proxyStateDir);
   const threadId = request?.params?.threadId;
   if (typeof threadId === "string") {
     applyHostThreadMetadataInput(threadId, extractHostThreadMetadataInput(request), { clearNativeAuto: true });
@@ -631,6 +642,7 @@ function processBridgeOutputLine(line: string): string[] {
   // Run after quotaLimits so synthetic auto-compaction items never clear a buffered
   // quota notice, and so quota exhaustion during manual /compact closes as failed.
   const compactionChanged = getAutoCompactionTracker().processStdoutMessage(message);
+  const checkpointChanged = getCheckpointTracker().processStdoutMessage(message);
   if (message?.method === "thread/delta" && typeof params?.threadId === "string" && Array.isArray(params.deltas)) {
     // The SDK emits identity then reset when a new worker opens. Keep the state staged for that worker,
     // keyed per thread so interleaved messages from other threads cannot clobber the opening marker.
@@ -650,7 +662,7 @@ function processBridgeOutputLine(line: string): string[] {
       notifyThreadLifecycle("onSessionEnded", params.threadId);
     }
   }
-  const responseLine = profileChanged || modesChanged || descriptionsChanged || compactionChanged || tasksChanged || streamChanged
+  const responseLine = profileChanged || modesChanged || descriptionsChanged || compactionChanged || checkpointChanged || tasksChanged || streamChanged
     ? JSON.stringify(message)
     : line;
   return teardownDeltaLines.length > 0 ? [...teardownDeltaLines, responseLine] : [responseLine];
@@ -707,6 +719,7 @@ function threadLifecycles(): readonly (ThreadLifecycle | null | undefined)[] {
       dispose: sessionInstructions.dispose,
     },
     autoCompactionInstance,
+    checkpointTracker,
     trackerInstance,
     quotaLimits && { ...quotaLimits, onThreadDiscard: quotaLimits.forgetThread, onSessionEnded: quotaLimits.onThreadStop },
   ];
@@ -722,6 +735,7 @@ function disposeTracker(): void {
   autoCompactionInstance = null;
   profileBindings = undefined;
   sessionInstructions = undefined;
+  checkpointTracker = undefined;
   quotaLimits = undefined;
   proxyStateDir = undefined;
   proxyHostCacheDir = undefined;
@@ -961,7 +975,7 @@ export default experimental_defineHostEntry({
       const { geminiDir, appDataDir } = resolveAgyProfile(resolveAntigravityProfileArgs(process.env));
       const skills = await resolveAgyPluginSkillRoots({ cwd, geminiDir, appDataDir });
       return experimental_filterResolvedNativeRoots({ skills }, {
-        warn: message => process.stderr.write(`antigravity-plus: ${message}\n`),
+        warn: message => process.stderr.write(`antigravity: ${message}\n`),
       }).answer;
     },
   },

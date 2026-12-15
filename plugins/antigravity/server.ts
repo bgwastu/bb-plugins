@@ -11,7 +11,7 @@ import { registerAntigravityUsageSource } from "./usage.ts";
 
 export { builtinProviderRpcContract, swarmRpcContract };
 
-const PROVIDER_ID = "antigravity-plus";
+const PROVIDER_ID = "antigravity";
 const MAX_THREAD_IDENTITY_CACHE = 256;
 const AUTH_STAMP_RPC_TIMEOUT_MS = 1_500;
 
@@ -275,7 +275,7 @@ export default async function antigravity(bb: BbPluginApi) {
     capabilities: {
       supportsServiceTier: false,
       supportsNativeUserQuestion: true,
-      fork: "tip",
+      fork: "checkpoint",
       supportsManualCompaction: true,
       supportsThreadArchive: false,
       supportsThreadRename: false,

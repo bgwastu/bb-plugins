@@ -30,6 +30,7 @@ import { cpSync, copyFileSync, existsSync, lstatSync, realpathSync, rmSync, stat
 import { homedir } from "node:os";
 import { isAbsolute, join, normalize, posix, win32 } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { truncateAgyForkDb } from "./agy-checkpoint-fork.ts";
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -145,6 +146,7 @@ export function forkAgyConversation(
   Database: SqliteDatabaseClass,
   newId: string = randomUUID(),
   log: (message: string) => void = () => {},
+  cutoffIdx?: number,
 ): string {
   if (!UUID_PATTERN.test(sourceId)) throw new Error(`not an Antigravity conversation id: ${sourceId}`);
   if (!UUID_PATTERN.test(newId)) throw new Error("Invalid Antigravity fork conversation id");
@@ -171,6 +173,7 @@ export function forkAgyConversation(
       }
       target.exec("BEGIN");
       try {
+        if (cutoffIdx !== undefined) truncateAgyForkDb(target, cutoffIdx);
         rewriteIds(target, ids);
         target.exec("COMMIT");
       } catch (error) {

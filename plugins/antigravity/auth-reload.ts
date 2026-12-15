@@ -3,7 +3,7 @@ import { PluginCliError, cliCommand, defineCli, type BbPluginApi } from "@get-bb
 
 export const BB_ANTIGRAVITY_AUTH_EPOCH_ENV = "BB_ANTIGRAVITY_AUTH_EPOCH";
 
-const CLI_NAME = "antigravity-plus";
+const CLI_NAME = "antigravity";
 
 export interface AuthReloadRegistrationOptions {
   providerId: string;

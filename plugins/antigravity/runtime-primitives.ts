@@ -17,7 +17,7 @@ import { StringDecoder } from "node:string_decoder";
 
 export function defaultPluginDataDir(): string {
   return process.env.BB_ANTIGRAVITY_TASK_STATE_DIR?.trim() ||
-    join(homedir(), ".bb", "plugin-data", "bb-plugin-antigravity-plus");
+    join(homedir(), ".bb", "plugin-data", "bb-plugin-antigravity");
 }
 
 export function atomicWriteFile(
