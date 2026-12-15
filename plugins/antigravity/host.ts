@@ -940,6 +940,7 @@ export const experimental_providerBridge = {
         threadId !== undefined && !metadataInput.clearNativeAutoOffered && nativeAutoOffered.has(threadId),
       );
       getAutoCompactionTracker().handleInboundRequest(enriched);
+      getCheckpointTracker().processInboundRequest(enriched, proxyStateDir);
       const closeDeltas = getBackgroundTaskTracker().handleInboundRequest(enriched);
       if (closeDeltas.length > 0 && threadId !== undefined) {
         const write = rawStdoutWrite ?? process.stdout.write.bind(process.stdout);
