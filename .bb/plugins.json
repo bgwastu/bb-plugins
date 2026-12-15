@@ -11,6 +11,7 @@
     { "name": "mcp-hub", "source": "./plugins/mcp-hub" },
     { "name": "skills-manager", "source": "./plugins/skills-manager" },
     { "name": "no-voice", "source": "./plugins/no-voice" },
-    { "name": "turn-handoff", "source": "./plugins/turn-handoff" }
+    { "name": "turn-handoff", "source": "./plugins/turn-handoff" },
+    { "name": "antigravity", "source": "./plugins/antigravity" }
   ]
 }
