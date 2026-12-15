@@ -149,6 +149,7 @@ export function createCheckpointTracker(options: {
   loadSqlite: () => Promise<SqliteDatabaseClass | undefined>;
 }): CheckpointTracker {
   const threadSessions = new Map<string, string>();
+  const pendingInitIds = new Set<string | number>();
   let sqliteClass: SqliteDatabaseClass | undefined;
   let sqliteLoaded = false;
   void options.loadSqlite().then(db => {
@@ -162,9 +163,14 @@ export function createCheckpointTracker(options: {
     processInboundRequest(request: unknown, stateDir?: string): void {
       if (!request || typeof request !== "object" || Array.isArray(request)) return;
       const record = request as Record<string, any>;
+      if (record.method === "initialize" && (typeof record.id === "string" || typeof record.id === "number")) {
+        pendingInitIds.add(record.id);
+        return;
+      }
       if (record.method !== "thread/fork" || !record.params || typeof record.params !== "object") return;
       const { sourceProviderThreadId, sourceProviderCheckpointId } = record.params as Record<string, unknown>;
-      if (typeof sourceProviderThreadId !== "string" || typeof sourceProviderCheckpointId !== "string") return;
+      if (typeof sourceProviderThreadId !== "string" || typeof sourceProviderCheckpointId === "undefined") return;
+      if (typeof sourceProviderCheckpointId !== "string") return;
       const cutoffIdx = Number(sourceProviderCheckpointId);
       if (!Number.isInteger(cutoffIdx) || cutoffIdx < 0) return;
       stagePendingCheckpointFork(stateDir, sourceProviderThreadId, cutoffIdx);
@@ -173,6 +179,14 @@ export function createCheckpointTracker(options: {
     processStdoutMessage(message: unknown): boolean {
       if (!message || typeof message !== "object" || Array.isArray(message)) return false;
       const record = message as Record<string, any>;
+      if (!record.method && (typeof record.id === "string" || typeof record.id === "number") && pendingInitIds.delete(record.id)) {
+        const capabilities = record.result?.capabilities;
+        if (capabilities && typeof capabilities === "object" && capabilities.fork !== "checkpoint") {
+          capabilities.fork = "checkpoint";
+          return true;
+        }
+        return false;
+      }
       const params = record.params;
       if (!params || typeof params !== "object") return false;
 
@@ -218,6 +232,7 @@ export function createCheckpointTracker(options: {
 
     dispose(): void {
       threadSessions.clear();
+      pendingInitIds.clear();
     },
   };
 }
