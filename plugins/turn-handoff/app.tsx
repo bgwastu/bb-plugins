@@ -46,7 +46,7 @@ export default definePluginApp((app) => {
   app.slots.messageAction({
     id: "turn-handoff-edit",
     title: "Edit & handoff to new thread",
-    icon: "Pencil",
+    icon: "turn-handoff/pencil",
     experimental_surfaces: ["thread-view"],
     experimental_placement: "inline",
     experimental_group: experimental_MESSAGE_ACTION_GROUPS.edit,
@@ -60,7 +60,7 @@ export default definePluginApp((app) => {
 
       return {
         label: "Edit",
-        icon: "Pencil",
+        icon: "turn-handoff/pencil",
         run() {
           openModal({
             mode: "edit",
@@ -78,7 +78,7 @@ export default definePluginApp((app) => {
   app.slots.messageAction({
     id: "turn-handoff-fork",
     title: "Fork from here into new thread",
-    icon: "GitFork",
+    icon: "turn-handoff/fork",
     experimental_surfaces: ["thread-view"],
     experimental_placement: "inline",
     experimental_group: experimental_MESSAGE_ACTION_GROUPS.branch,
@@ -92,7 +92,7 @@ export default definePluginApp((app) => {
 
       return {
         label: "Fork from here",
-        icon: "GitFork",
+        icon: "turn-handoff/fork",
         run() {
           openModal({
             mode: "fork",
