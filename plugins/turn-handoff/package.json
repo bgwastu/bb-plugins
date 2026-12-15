@@ -14,11 +14,7 @@
     "name": "Turn Handoff",
     "description": "Edit earlier messages or fork from any turn via context handoff on providers without native session rewind.",
     "branding": {
-      "icon": "./assets/fork.svg",
-      "experimental_icons": {
-        "pencil": "./assets/pencil.svg",
-        "fork": "./assets/fork.svg"
-      }
+      "icon": "Fork"
     },
     "server": "./server.ts",
     "app": "./app.tsx"
