@@ -161,7 +161,7 @@ export default definePluginApp((app) => {
             providerId: data.providerId,
             environmentId: data.environmentId,
             cutoffSeq: message.sourceSeqEnd,
-            initialPrompt: "Continue from this point.",
+            initialPrompt: message.text,
             navigateToThread: (id) => navigate.toThread(id),
           });
         },
