@@ -1,0 +1,94 @@
+name: Public repository checks
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  checks:
+    name: Typecheck and tests (${{ matrix.os }}, Node ${{ matrix.node-version }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            node-version: '22'
+          - os: ubuntu-latest
+            node-version: '24'
+          - os: macos-latest
+            node-version: '24'
+          - os: windows-latest
+            node-version: '24'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node-version }}
+      - run: npm ci --ignore-scripts
+      - run: npm run check
+      - name: Test with an isolated home
+        shell: bash
+        run: |
+          node -e '
+            const { execFileSync } = require("node:child_process");
+            const { existsSync, mkdtempSync, readdirSync, rmSync } = require("node:fs");
+            const { tmpdir } = require("node:os");
+            const { join } = require("node:path");
+            const iso = mkdtempSync(join(tmpdir(), "antigravity-test-home-"));
+            const env = { ...process.env, HOME: iso, USERPROFILE: iso };
+            delete env.BB_ANTIGRAVITY_TASK_STATE_DIR;
+            const files = readdirSync("tests").filter((name) => name.endsWith(".test.mjs")).sort().map((name) => join("tests", name));
+            try {
+              execFileSync(process.execPath, ["--experimental-strip-types", "--test", ...files], { env, stdio: "inherit" });
+              if (existsSync(join(iso, ".bb"))) throw new Error("Tests created .bb under isolated home");
+            } finally {
+              rmSync(iso, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+            }
+          '
+      - name: Check whitespace on committed changes
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ] && [ -n "${{ github.event.pull_request.base.sha }}" ]; then
+            git fetch --no-tags --depth=1 origin "${{ github.event.pull_request.base.sha }}"
+            git diff --check "${{ github.event.pull_request.base.sha }}..HEAD"
+          else
+            git show --check --format="" HEAD
+          fi
+      - run: npm run check:release
+      - run: npm pack --dry-run --ignore-scripts
+  audit:
+    name: Dependency audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - run: npm ci --ignore-scripts
+      - run: npm audit --audit-level=low
+  secrets:
+    name: Secret scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install pinned Gitleaks
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl --fail --silent --show-error --location --remote-name https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          curl --fail --silent --show-error --location --remote-name https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_checksums.txt
+          grep ' gitleaks_8.30.1_linux_x64.tar.gz$' gitleaks_8.30.1_checksums.txt | sha256sum --check --strict
+          tar -xzf gitleaks_8.30.1_linux_x64.tar.gz gitleaks
+      - name: Scan history without printing secret values
+        run: '"${{ runner.temp }}/gitleaks" git --redact --no-banner --log-opts="--all" .'
