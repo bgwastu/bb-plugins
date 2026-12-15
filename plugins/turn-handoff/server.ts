@@ -2,6 +2,7 @@ import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { rpcContract } from "./shared.js";
 
 type ThreadEventRow = Awaited<ReturnType<BbPluginApi["sdk"]["threads"]["events"]["list"]>>[number];
+type ThreadSpawnArgs = Parameters<BbPluginApi["sdk"]["threads"]["spawn"]>[0];
 
 interface TurnMessage {
   role: "user" | "assistant";
@@ -68,9 +69,9 @@ function extractMessages(events: readonly ThreadEventRow[], cutoffSeq: number, i
   return messages;
 }
 
-function formatHandoffPrompt(history: readonly TurnMessage[], nextPrompt: string, sourceThreadId: string): string {
+function formatHandoffHeader(history: readonly TurnMessage[], sourceThreadId: string): string | null {
   if (history.length === 0) {
-    return nextPrompt;
+    return null;
   }
 
   const blocks: string[] = [];
@@ -94,7 +95,6 @@ function formatHandoffPrompt(history: readonly TurnMessage[], nextPrompt: string
     blocks.join("\n\n"),
     "</conversation_handoff>",
     "",
-    nextPrompt,
   ].join("\n");
 }
 
@@ -132,21 +132,28 @@ export default function definePlugin(bb: BbPluginApi): void {
 
       const events = await listAllMessageEvents(bb, input.threadId, input.cutoffSeq);
       const history = extractMessages(events, input.cutoffSeq, input.mode === "fork");
-      const fullPrompt = formatHandoffPrompt(history, input.prompt.trim(), input.threadId);
+      const handoffHeader = formatHandoffHeader(history, input.threadId);
 
       const baseTitle = thread.title || thread.titleFallback || "Conversation";
       const newTitle = input.mode === "fork" ? `${baseTitle} (fork)` : baseTitle;
 
-      const spawned = await bb.sdk.threads.spawn({
-        projectId: thread.projectId,
-        environment: thread.environmentId
-          ? { type: "reuse", environmentId: thread.environmentId }
-          : { type: "project-default" },
-        providerId: thread.providerId,
+      const req = input.newThreadRequest as unknown as {
+        input?: unknown[];
+        [key: string]: unknown;
+      };
+      const existingInput = Array.isArray(req.input) ? req.input : [];
+      const combinedInput = handoffHeader
+        ? [{ type: "text", text: handoffHeader }, ...existingInput]
+        : existingInput;
+
+      const spawnArgs = {
+        ...req,
         ...(thread.sectionId ? { sectionId: thread.sectionId } : {}),
         title: newTitle,
-        prompt: fullPrompt,
-      });
+        input: combinedInput,
+      } as unknown as ThreadSpawnArgs;
+
+      const spawned = await bb.sdk.threads.spawn(spawnArgs);
 
       if (input.archiveOriginal) {
         await bb.sdk.threads.archive({ threadId: input.threadId }).catch(() => {

@@ -6,8 +6,9 @@ export const handoffRequestSchema = z.object({
   threadId: z.string().min(1),
   /** Sequence of the target message (`experimental_messageSeq` for edit, `sourceSeqEnd` for fork). */
   cutoffSeq: z.number().int().nonnegative(),
-  prompt: z.string().min(1),
   archiveOriginal: z.boolean().default(false),
+  /** Full NewThreadRequest produced by BB's experimental_NewThreadComposer. */
+  newThreadRequest: z.record(z.string(), z.unknown()),
 });
 
 export const handoffResponseSchema = z.object({

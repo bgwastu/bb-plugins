@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import {
   definePluginApp,
   experimental_MESSAGE_ACTION_GROUPS,
+  experimental_NewThreadComposer,
   experimental_useProviders,
   experimental_useThread,
   useRpc,
@@ -11,9 +12,19 @@ import { rpcContract } from "./shared.js";
 interface PendingHandoffModal {
   mode: "edit" | "fork";
   threadId: string;
+  projectId: string;
+  providerId: string;
+  environmentId: string | null;
   cutoffSeq: number;
   initialPrompt: string;
   navigateToThread: (threadId: string) => void;
+}
+
+interface ThreadActionData {
+  hasNativeRewind: boolean;
+  projectId: string;
+  providerId: string;
+  environmentId: string | null;
 }
 
 type ModalListener = (modal: PendingHandoffModal | null) => void;
@@ -28,18 +39,29 @@ function openModal(modal: PendingHandoffModal | null): void {
   }
 }
 
+const NewThreadComposer = experimental_NewThreadComposer;
+
 export default definePluginApp((app) => {
-  function useProviderSupportsNativeRewind(threadId: string): boolean {
+  function useThreadActionData(threadId: string): ThreadActionData {
     const threadState = experimental_useThread(threadId);
     const providersState = experimental_useProviders();
 
     if (threadState.status !== "ready" || providersState.status !== "ready") {
-      // Wait until metadata resolves before deciding; hide while loading to avoid flicker.
-      return true;
+      return {
+        hasNativeRewind: true,
+        projectId: "",
+        providerId: "",
+        environmentId: null,
+      };
     }
 
     const provider = providersState.providers.find((p) => p.id === threadState.thread.providerId);
-    return provider?.capabilities?.supportsSessionRewind === true;
+    return {
+      hasNativeRewind: provider?.capabilities?.supportsSessionRewind === true,
+      projectId: threadState.thread.projectId,
+      providerId: threadState.thread.providerId,
+      environmentId: threadState.thread.environmentId,
+    };
   }
 
   // Edit (Pencil) on settled user messages — hidden when provider natively supports session rewind.
@@ -52,10 +74,10 @@ export default definePluginApp((app) => {
     experimental_group: experimental_MESSAGE_ACTION_GROUPS.edit,
     experimental_order: 1,
     experimental_useData({ threadId }) {
-      return useProviderSupportsNativeRewind(threadId);
+      return useThreadActionData(threadId);
     },
-    experimental_item({ message, data: hasNativeRewind, navigate }) {
-      if (hasNativeRewind) return null;
+    experimental_item({ message, data, navigate }) {
+      if (data.hasNativeRewind) return null;
       if (message.role !== "user" || !message.experimental_settled) return null;
 
       return {
@@ -65,6 +87,9 @@ export default definePluginApp((app) => {
           openModal({
             mode: "edit",
             threadId: message.threadId,
+            projectId: data.projectId,
+            providerId: data.providerId,
+            environmentId: data.environmentId,
             cutoffSeq: message.experimental_messageSeq,
             initialPrompt: message.text,
             navigateToThread: (id) => navigate.toThread(id),
@@ -84,10 +109,10 @@ export default definePluginApp((app) => {
     experimental_group: experimental_MESSAGE_ACTION_GROUPS.branch,
     experimental_order: 1,
     experimental_useData({ threadId }) {
-      return useProviderSupportsNativeRewind(threadId);
+      return useThreadActionData(threadId);
     },
-    experimental_item({ message, data: hasNativeRewind, navigate }) {
-      if (hasNativeRewind) return null;
+    experimental_item({ message, data, navigate }) {
+      if (data.hasNativeRewind) return null;
       if (!message.experimental_settled) return null;
 
       return {
@@ -97,6 +122,9 @@ export default definePluginApp((app) => {
           openModal({
             mode: "fork",
             threadId: message.threadId,
+            projectId: data.projectId,
+            providerId: data.providerId,
+            environmentId: data.environmentId,
             cutoffSeq: message.sourceSeqEnd,
             initialPrompt: "Continue from this point.",
             navigateToThread: (id) => navigate.toThread(id),
@@ -111,8 +139,8 @@ export default definePluginApp((app) => {
     component: function TurnHandoffOverlay() {
       const rpc = useRpc<typeof rpcContract>();
       const [modal, setModal] = useState<PendingHandoffModal | null>(currentModal);
-      const [prompt, setPrompt] = useState("");
       const [archiveOriginal, setArchiveOriginal] = useState(false);
+      const [focusRequest, setFocusRequest] = useState(0);
       const [submitting, setSubmitting] = useState(false);
       const [error, setError] = useState<string | null>(null);
 
@@ -120,8 +148,8 @@ export default definePluginApp((app) => {
         const listener: ModalListener = (next) => {
           setModal(next);
           if (next) {
-            setPrompt(next.initialPrompt);
             setArchiveOriginal(next.mode === "edit");
+            setFocusRequest((c) => c + 1);
             setSubmitting(false);
             setError(null);
           }
@@ -145,30 +173,6 @@ export default definePluginApp((app) => {
 
       if (!modal) return null;
 
-      const handleSubmit = async (e: React.FormEvent) => {
-        e.preventDefault();
-        const trimmed = prompt.trim();
-        if (!trimmed || submitting) return;
-
-        setSubmitting(true);
-        setError(null);
-        try {
-          const result = await rpc.call("turn_handoff_execute", {
-            mode: modal.mode,
-            threadId: modal.threadId,
-            cutoffSeq: modal.cutoffSeq,
-            prompt: trimmed,
-            archiveOriginal,
-          });
-          const nav = modal.navigateToThread;
-          openModal(null);
-          nav(result.newThreadId);
-        } catch (err) {
-          setError(err instanceof Error ? err.message : String(err));
-          setSubmitting(false);
-        }
-      };
-
       const isEdit = modal.mode === "edit";
 
       return (
@@ -187,13 +191,12 @@ export default definePluginApp((app) => {
             if (!submitting) openModal(null);
           }}
         >
-          <form
-            onSubmit={handleSubmit}
+          <div
             onClick={(e) => e.stopPropagation()}
             style={{
               width: "100%",
-              maxWidth: "560px",
-              borderRadius: "10px",
+              maxWidth: "720px",
+              borderRadius: "12px",
               border: "1px solid var(--border, rgba(255,255,255,0.14))",
               backgroundColor: "var(--background, #18181b)",
               color: "var(--foreground, #f4f4f5)",
@@ -204,87 +207,81 @@ export default definePluginApp((app) => {
               gap: "12px",
             }}
           >
-            <div style={{ fontSize: "15px", fontWeight: 600 }}>
-              {isEdit ? "Edit & Handoff to New Thread" : "Fork from Here into New Thread"}
-            </div>
-            <div style={{ fontSize: "12px", opacity: 0.75 }}>
-              {isEdit
-                ? "Starts a new thread with conversation context up to before this message and sends your edited prompt."
-                : "Starts a new thread with conversation context up to this message."}
-            </div>
-
-            <textarea
-              value={prompt}
-              onChange={(e) => setPrompt(e.target.value)}
-              rows={6}
-              autoFocus
-              disabled={submitting}
-              placeholder={isEdit ? "Edit your message..." : "Follow-up prompt for the forked thread..."}
-              style={{
-                width: "100%",
-                resize: "vertical",
-                borderRadius: "6px",
-                border: "1px solid var(--border, rgba(255,255,255,0.18))",
-                backgroundColor: "var(--muted, rgba(255,255,255,0.05))",
-                color: "inherit",
-                padding: "10px",
-                fontSize: "13px",
-                fontFamily: "inherit",
-                boxSizing: "border-box",
-              }}
-            />
-
-            <label style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "13px", cursor: "pointer" }}>
-              <input
-                type="checkbox"
-                checked={archiveOriginal}
-                onChange={(e) => setArchiveOriginal(e.target.checked)}
-                disabled={submitting}
-              />
-              Archive original thread
-            </label>
-
-            {error && (
-              <div style={{ fontSize: "12px", color: "#ef4444" }}>
-                {error}
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px" }}>
+              <div>
+                <div style={{ fontSize: "15px", fontWeight: 600 }}>
+                  {isEdit ? "Edit & Handoff to New Thread" : "Fork from Here into New Thread"}
+                </div>
+                <div style={{ fontSize: "12px", opacity: 0.75, marginTop: "2px" }}>
+                  {isEdit
+                    ? "Carries context up to before this message into a new thread with your edited prompt."
+                    : "Carries context up to this message into a new thread."}
+                </div>
               </div>
-            )}
-
-            <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px", marginTop: "4px" }}>
               <button
                 type="button"
                 disabled={submitting}
                 onClick={() => openModal(null)}
                 style={{
-                  padding: "6px 12px",
+                  padding: "4px 10px",
                   borderRadius: "6px",
                   border: "1px solid var(--border, rgba(255,255,255,0.18))",
                   backgroundColor: "transparent",
                   color: "inherit",
                   cursor: "pointer",
-                  fontSize: "13px",
+                  fontSize: "12px",
                 }}
               >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={submitting || prompt.trim().length === 0}
-                style={{
-                  padding: "6px 14px",
-                  borderRadius: "6px",
-                  border: "none",
-                  backgroundColor: "var(--primary, #3b82f6)",
-                  color: "var(--primary-foreground, #ffffff)",
-                  cursor: submitting ? "wait" : "pointer",
-                  fontSize: "13px",
-                  fontWeight: 500,
-                }}
-              >
-                {submitting ? "Creating..." : isEdit ? "Edit & Handoff" : "Fork Thread"}
+                Close
               </button>
             </div>
-          </form>
+
+            <NewThreadComposer
+              defaultProjectId={modal.projectId || undefined}
+              defaultProviderId={modal.providerId || undefined}
+              defaultEnvironment={
+                modal.environmentId ? { type: "reuse", environmentId: modal.environmentId } : undefined
+              }
+              initialPrompt={modal.initialPrompt}
+              placeholder={isEdit ? "Edit your message..." : "Follow-up prompt for the forked thread..."}
+              draftKey={`turn-handoff:${modal.mode}:${modal.threadId}:${modal.cutoffSeq}`}
+              focusRequest={focusRequest}
+              layout="document"
+              onSubmit={async (request) => {
+                setSubmitting(true);
+                setError(null);
+                try {
+                  const result = await rpc.call("turn_handoff_execute", {
+                    mode: modal.mode,
+                    threadId: modal.threadId,
+                    cutoffSeq: modal.cutoffSeq,
+                    archiveOriginal,
+                    newThreadRequest: request as unknown as Record<string, unknown>,
+                  });
+                  const nav = modal.navigateToThread;
+                  openModal(null);
+                  nav(result.newThreadId);
+                } catch (err) {
+                  setError(err instanceof Error ? err.message : String(err));
+                  setSubmitting(false);
+                  throw err;
+                }
+              }}
+            />
+
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px" }}>
+              <label style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "12px", cursor: "pointer" }}>
+                <input
+                  type="checkbox"
+                  checked={archiveOriginal}
+                  onChange={(e) => setArchiveOriginal(e.target.checked)}
+                  disabled={submitting}
+                />
+                Archive original thread after handoff
+              </label>
+              {error && <div style={{ fontSize: "12px", color: "#ef4444" }}>{error}</div>}
+            </div>
+          </div>
         </div>
       );
     },
