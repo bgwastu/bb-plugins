@@ -10,6 +10,7 @@
     { "name": "secret-guard", "source": "./plugins/secret-guard" },
     { "name": "mcp-hub", "source": "./plugins/mcp-hub" },
     { "name": "skills-manager", "source": "./plugins/skills-manager" },
-    { "name": "no-voice", "source": "./plugins/no-voice" }
+    { "name": "no-voice", "source": "./plugins/no-voice" },
+    { "name": "turn-handoff", "source": "./plugins/turn-handoff" }
   ]
 }
