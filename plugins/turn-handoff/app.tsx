@@ -183,7 +183,7 @@ export default definePluginApp((app) => {
         const listener: ModalListener = (next) => {
           setModal(next);
           if (next) {
-            setArchiveOriginal(next.mode === "edit");
+            setArchiveOriginal(false);
             setFocusRequest((c) => c + 1);
             setSubmitting(false);
             setError(null);
