@@ -99,7 +99,42 @@ export default definePluginApp((app) => {
     },
   });
 
-  // Fork (GitFork) on settled messages — hidden when provider natively supports session rewind.
+  // Hard edit (in overflow menu) on settled user messages for providers that have native rewind.
+  app.slots.messageAction({
+    id: "turn-handoff-hard-edit",
+    title: "Hard edit",
+    icon: "Edit",
+    experimental_surfaces: ["thread-view"],
+    experimental_placement: "menu",
+    experimental_group: experimental_MESSAGE_ACTION_GROUPS.edit,
+    experimental_order: 20,
+    experimental_useData({ threadId }) {
+      return useThreadActionData(threadId);
+    },
+    experimental_item({ message, data, navigate }) {
+      if (!data.hasNativeRewind) return null;
+      if (message.role !== "user" || !message.experimental_settled) return null;
+
+      return {
+        label: "Hard edit",
+        icon: "Edit",
+        run() {
+          openModal({
+            mode: "edit",
+            threadId: message.threadId,
+            projectId: data.projectId,
+            providerId: data.providerId,
+            environmentId: data.environmentId,
+            cutoffSeq: message.experimental_messageSeq,
+            initialPrompt: message.text,
+            navigateToThread: (id) => navigate.toThread(id),
+          });
+        },
+      };
+    },
+  });
+
+  // Fork (Fork) on settled messages — hidden when provider natively supports session rewind.
   app.slots.messageAction({
     id: "turn-handoff-fork",
     title: "Fork from here into new thread",
